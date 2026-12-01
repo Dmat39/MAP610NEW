@@ -1126,6 +1126,7 @@ const Unidad = ({ d, ahora, sonido, puede, cierre, setCierre, confirmarCierre, o
       </div>
       <div className="cdp-tramos">
         {(d.tramos?.recepcion_a_despacho_s ?? null) !== null && <span>Recepción a despacho <b>{fmtCrono(d.tramos.recepcion_a_despacho_s)}</b></span>}
+        {d.en_route_at && <span className="ok-txt" title="La unidad lo confirmó desde la app de la móvil">Confirmó en camino <b>{fmtCrono(segDesde(d.assigned_at, new Date(d.en_route_at).getTime()))}</b></span>}
         <span className={d.arrived_at ? 'ok-txt' : ''}>Despacho a llegada <b>{d.arrived_at ? fmtCrono(enCamino) : d.status === 'ASIGNADO' ? 'en curso' : '-'}</b></span>
         {(d.arrived_at || d.status === 'EN_LUGAR') && <span>En el lugar <b>{fmtCrono(enLugar)}</b></span>}
         {d.status === 'ASIGNADO' && d.ruta && <span>Le faltan <b>{fmtMin(d.ruta.duration_s)}</b> ({fmtKm(d.ruta.distance_m)} por calles)</span>}

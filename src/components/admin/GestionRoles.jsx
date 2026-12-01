@@ -34,6 +34,7 @@ const AVAILABLE_MODULES = [
   { key: 'despacho',             label: 'Despacho de móviles' },
   { key: 'patrullaje',           label: 'Patrullaje — rutas inteligentes' },
   { key: 'rutas-manuales',       label: 'Patrullaje — rutas manuales (orden de autoridad)' },
+  { key: 'app-movil',            label: 'App de la móvil (serenos: GPS y despachos)' },
 ];
 
 const AVAILABLE_LAYERS = [

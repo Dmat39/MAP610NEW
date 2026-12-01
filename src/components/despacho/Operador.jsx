@@ -144,6 +144,8 @@ export const TarjetaUnidad = ({ u, despacho, plan, puede, hayPunto, recorridoAct
       </div>
       <div className="cdp-tarjeta-datos">
         <span>Última señal <b>{u.ultimo_reporte ? `${fmtHora(u.ultimo_reporte)} (hace ${u.minutos_sin_reporte} min)` : 'nunca'}</b></span>
+        {u.fuente_gps === 'APP' && <span>Posición <b>del celular de la móvil</b></span>}
+        {u.app && <span>App <b>{u.app.usuario}{u.app.dispositivo ? `, ${u.app.dispositivo}` : ''}, {u.app.conectada ? 'conectada' : 'sin conexión'}</b></span>}
         {u.tipo === 'MOVIL' && <span>Velocidad <b>{u.velocidad ?? 0} km/h</b></span>}
         {u.estado_radio && <span>Radio <b>{u.estado_radio}</b></span>}
         {despacho && (
