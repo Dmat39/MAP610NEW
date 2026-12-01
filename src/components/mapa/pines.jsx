@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import L from 'leaflet';
 import { PiVideoCameraFill, PiEyeFill } from 'react-icons/pi';
-import { COLOR } from './estados';
+import { COLOR, colorEstado } from './estados';
 import { IconoAPie, IconoCamara, IconoSirena, IconoVehiculo } from './simbolos';
 
 const cache = new Map();
@@ -32,7 +32,7 @@ export const pinMovil = ({ subtipo, estado = 'disponible', vieja = false, etique
 export const pinAPie = ({ tipo, estado = 'disponible', rank, doble = false, vieja = false, etiqueta = '', seleccionada = false }) =>
   divIcon(
     `p-${tipo}-${estado}-${rank ?? ''}-${doble}-${vieja}-${etiqueta}-${seleccionada}`,
-    `<div class="pin pin-apie${vieja ? ' vieja' : ''}${seleccionada ? ' sel' : ''}" style="--c:${COLOR[estado]}">${svg(<IconoAPie tipo={tipo} size={13} />)}${
+    `<div class="pin pin-apie${vieja ? ' vieja' : ''}${seleccionada ? ' sel' : ''}" style="--c:${colorEstado(estado, tipo)}">${svg(<IconoAPie tipo={tipo} size={13} />)}${
       doble ? `<i class="pin-extra">${svg(<PiVideoCameraFill size={8} />)}</i>` : ''
     }${rank ? `<b>${rank}</b>` : ''}${etq(etiqueta)}</div>`,
     [24, 24],

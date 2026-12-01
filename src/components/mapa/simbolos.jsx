@@ -5,7 +5,7 @@ import {
   PiSecurityCameraFill, PiSirenFill, PiWarningFill, PiUserFill, PiBagFill, PiFirstAidFill, PiCarFill,
   PiMegaphoneFill, PiBeerBottleFill, PiScrollFill, PiDotsThreeCircleFill,
 } from 'react-icons/pi';
-import { COLOR, COLOR_RIESGO } from './estados';
+import { COLOR, COLOR_RIESGO, colorEstado } from './estados';
 import './simbolos.css';
 
 // ─── Íconos (Phosphor, una sola familia) ──────────────────────────────────────
@@ -34,7 +34,7 @@ export const SimboloMovil = ({ subtipo = 'CAMION', estado = 'disponible', size =
   </span>
 );
 export const SimboloAPie = ({ tipo = 'RADIO', estado = 'disponible', size = 22 }) => (
-  <span className="pin pin-apie" style={{ '--c': COLOR[estado], width: size, height: size }}>
+  <span className="pin pin-apie" style={{ '--c': colorEstado(estado, tipo), width: size, height: size }}>
     <IconoAPie tipo={tipo} size={Math.round(size * 0.55)} />
   </span>
 );

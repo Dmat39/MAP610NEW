@@ -1,7 +1,7 @@
 // LeyendaBodycams.jsx
 import React, { useEffect, useRef } from 'react';
 import { useMapLayout } from '../../../context/MapLayoutContext';
-import { COLOR } from '../../mapa/estados';
+import { colorEstado } from '../../mapa/estados';
 import { SimboloAPie } from '../../mapa/simbolos';
 import './LeyendaBodycams.css';
 
@@ -53,7 +53,7 @@ const LeyendaBodycams = ({ visible }) => {
           <div key={label} className="leyenda-bodycams-item">
             <SimboloAPie tipo="BODYCAM" estado={estado} size={20} />
             <div className="leyenda-bodycams-info">
-              <span className="leyenda-bodycams-label" style={{ color: COLOR[estado] }}>{label}</span>
+              <span className="leyenda-bodycams-label" style={{ color: colorEstado(estado, 'BODYCAM') }}>{label}</span>
               <span className="leyenda-bodycams-desc">{desc}</span>
             </div>
           </div>

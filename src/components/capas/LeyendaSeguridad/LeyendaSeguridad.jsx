@@ -6,6 +6,8 @@ import React, { useState } from 'react';
 import { Camera, X } from 'lucide-react';
 import { useMapContext } from '../../../context/MapContext';
 import { useMapLayout } from '../../../context/MapLayoutContext';
+import { colorEstado } from '../../mapa/estados';
+import { SimboloAPie } from '../../mapa/simbolos';
 import './LeyendaSeguridad.css';
 
 const BASE_RIGHT = 20;
@@ -45,25 +47,17 @@ const PinRadio = ({ color }) => (
   </svg>
 );
 
-const PinBodycam = ({ color }) => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="26" viewBox="0 0 28 36" className="ls-pin">
-    <path d="M14 0C6.27 0 0 6.27 0 14c0 9.75 14 22 14 22S28 23.75 28 14C28 6.27 21.73 0 14 0z" fill="white" stroke={color} strokeWidth="2.5"/>
-    <circle cx="14" cy="13" r="9" fill="white" stroke={color} strokeWidth="1.5"/>
-    <rect x="10.5" y="8" width="7" height="10" rx="1.5" fill={color}/>
-    <circle cx="14" cy="11.5" r="2" fill="white"/>
-  </svg>
-);
-
 const ESTADOS_RADIOS = [
   { color: '#3b82f6', label: 'OK', desc: 'Radio activo con GPS' },
   { color: '#f97316', label: 'SIN GPS', desc: 'Encendido sin señal GPS' },
   { color: '#6b7280', label: 'APAGADO', desc: 'Radio desconectado' },
 ];
 
+// Mismo símbolo y color que el pin del mapa (estados.js): la bodycam activa va en verde.
 const ESTADOS_BODYCAMS = [
-  { color: '#16a34a', label: 'ACTIVA', desc: 'Activa (últimos 30 min)' },
-  { color: '#eab308', label: 'INACTIVA', desc: 'Sin movimiento (30–60 min)' },
-  { color: '#9ca3af', label: 'DESCONECTADA', desc: 'Sin señal (más de 60 min)' },
+  { estado: 'disponible', label: 'ACTIVA', desc: 'Activa (últimos 30 min)' },
+  { estado: 'gps_viejo', label: 'INACTIVA', desc: 'Sin movimiento (30–60 min)' },
+  { estado: 'sin_reporte', label: 'DESCONECTADA', desc: 'Sin señal (más de 60 min)' },
 ];
 
 const TIPOS_MUNICIPALES = [
@@ -199,11 +193,11 @@ const LeyendaSeguridad = ({
           <div className="ls-section">
             <h5 className="ls-section-title" style={{ color: '#16a34a' }}>Bodycams</h5>
             <div className="ls-items">
-              {ESTADOS_BODYCAMS.map(({ color, label, desc }) => (
+              {ESTADOS_BODYCAMS.map(({ estado, label, desc }) => (
                 <div key={label} className="ls-item">
-                  <PinBodycam color={color} />
+                  <SimboloAPie tipo="BODYCAM" estado={estado} size={20} />
                   <div className="ls-info">
-                    <span className="ls-info-label" style={{ color }}>{label}</span>
+                    <span className="ls-info-label" style={{ color: colorEstado(estado, 'BODYCAM') }}>{label}</span>
                     <span className="ls-info-desc">{desc}</span>
                   </div>
                 </div>

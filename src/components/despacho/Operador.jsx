@@ -4,7 +4,7 @@ import {
   PiMagnifyingGlass, PiXCircle, PiMapPin, PiPath, PiWhatsappLogo, PiWrench, PiCheckCircle, PiCaretUp, PiCaretDown,
   PiCheck, PiEye, PiSiren, PiPlayCircle,
 } from 'react-icons/pi';
-import { COLOR, ESTADOS } from '../mapa/estados';
+import { COLOR, ESTADOS, colorEstado } from '../mapa/estados';
 import { IconoCategoria, SimboloAPie, SimboloMovil } from '../mapa/simbolos';
 import { fmtCrono, fmtHora, segDesde } from './util';
 import { ATAJOS, TIPO_ALERTA, claveUnidad, estadoUnidad, nombreEstado, nombreTipoUnidad as nombreTipo } from './unidades';
@@ -139,7 +139,7 @@ export const TarjetaUnidad = ({ u, despacho, plan, puede, hayPunto, recorridoAct
           <b>{u.codigo}</b>
           <small>{nombreTipo(u)}{u.tipo === 'MOVIL' ? `, ISSI ${u.issi}` : ''}{u.jurisdiccion?.nombre ? `, ${u.jurisdiccion.nombre}` : ''}</small>
         </div>
-        <Chip color={COLOR[estado]}>{nombreEstado(estado)}</Chip>
+        <Chip color={colorEstado(estado, u.tipo)}>{nombreEstado(estado)}</Chip>
         <button className="cdp-icon-btn" aria-label="Cerrar" onClick={onCerrar}><PiXCircle size={16} /></button>
       </div>
       <div className="cdp-tarjeta-datos">
@@ -260,7 +260,7 @@ export const TableroUnidades = ({ moviles, aPie, despachoPorRecurso, planes, uni
             <tr key={claveUnidad(f.u)} className={unidadSel && claveUnidad(f.u) === unidadSel ? 'sel' : ''} onClick={() => onSelect(f.u)} tabIndex={0}
               onKeyDown={(e) => { if (e.key === 'Enter') onSelect(f.u); }}>
               <td><span className="cdp-tipo"><Simbolo u={f.u} estado={f.estado} size={20} /> <b>{f.u.codigo}</b></span></td>
-              <td><Chip color={COLOR[f.estado]}>{nombreEstado(f.estado)}</Chip></td>
+              <td><Chip color={colorEstado(f.estado, f.u.tipo)}>{nombreEstado(f.estado)}</Chip></td>
               {filtro.grupo === 'MOVIL' && <td>{f.jurisdiccion || '-'}</td>}
               <td className="cdp-num">{f.minutos === Infinity ? 'nunca' : f.minutos < 60 ? `${f.minutos} min` : f.minutos < 1440 ? `${Math.round(f.minutos / 60)} h` : `${Math.round(f.minutos / 1440)} d`}</td>
               <td>{f.asignacion || (f.u.fuera_servicio ? f.u.fuera_servicio_motivo || 'Fuera de servicio' : '')}</td>

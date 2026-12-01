@@ -1266,6 +1266,7 @@ const BarraMapa = ({ capas, setCapas }) => {
             {ESTADOS.map((e) => (
               <div key={e.key}><span className="lg-estado" style={{ background: COLOR[e.key] }} /> {e.label}<small>{e.desc}</small></div>
             ))}
+            <div><span className="lg-estado" style={{ background: COLOR.bodycam }} /> Bodycam disponible<small>Verde para no confundirla con el sereno con radio</small></div>
             <div><span className="lg-estado" style={{ background: COLOR.emergencia }} /> Emergencia</div>
             <div><span className="lg-linea" /> Ruta de patrullaje<small>Punteada: ruta manual</small></div>
           </div>

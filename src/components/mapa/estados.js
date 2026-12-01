@@ -4,6 +4,7 @@
 //           triángulo (incidencia), círculo rojo (zona de riesgo), número (parada de ruta).
 //   Color:  azul disponible, naranja asignada/en camino, verde en el lugar, amarillo sin GPS reciente,
 //           gris sin reporte, rojo emergencia o riesgo, morado incidencia, índigo ruta, pizarra cámara.
+//   Excepción: la bodycam disponible va en verde (no azul) para distinguirla a simple vista del sereno con radio.
 // Aquí van los colores y las reglas de estado; los componentes están en simbolos.jsx y los pines en pines.jsx.
 
 export const COLOR = {
@@ -17,7 +18,11 @@ export const COLOR = {
   incidencia: '#7c3aed',
   ruta: '#4f46e5',
   camara: '#334155',
+  bodycam: '#16a34a',
 };
+
+/** Color de un estado según el tipo de unidad: la bodycam disponible usa su propio verde. */
+export const colorEstado = (estado, tipo) => (tipo === 'BODYCAM' && estado === 'disponible' ? COLOR.bodycam : COLOR[estado]);
 
 export const ESTADOS = [
   { key: 'disponible', label: 'Disponible', desc: 'Reporta GPS y está libre' },
