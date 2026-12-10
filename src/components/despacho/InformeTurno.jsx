@@ -1,5 +1,6 @@
 // Informe del turno (fase 4): indicadores para la Subgerencia, con exportación a Excel y a PDF (imprimir).
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { PiFileXls, PiPrinter, PiXCircle } from 'react-icons/pi';
 import * as api from '../../services/patrullajeService';
 import { fmtHora, fmtMin, textoResultado, turnoLabel } from './util';
@@ -32,7 +33,8 @@ export const InformeTurno = ({ fecha, turno, onCerrar, avisar }) => {
     return () => window.removeEventListener('keydown', k);
   }, [onCerrar]);
   const min = (s) => fmtMin(s);
-  return (
+  // Se dibuja en <body> para quedar encima de los encabezados de la página (si no, la barra de arriba tapa Excel / Imprimir)
+  return createPortal(
     <div className="inf-fondo" onClick={(e) => { if (e.target === e.currentTarget) onCerrar(); }}>
       <div className="inf" role="dialog" aria-label="Informe del turno">
         <div className="inf-acciones no-print">
@@ -113,7 +115,8 @@ export const InformeTurno = ({ fecha, turno, onCerrar, avisar }) => {
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

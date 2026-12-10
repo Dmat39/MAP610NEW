@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import {
   PiChartBar, PiPath, PiSiren, PiPencilSimpleLine, PiArrowClockwise, PiNavigationArrow, PiWhatsappLogo,
   PiCheckCircle, PiXCircle, PiStack, PiCrosshair, PiTrash, PiFloppyDisk, PiShieldCheck, PiWarning,
   PiFootprints, PiSecurityCamera, PiEye, PiMegaphone, PiSpeakerHigh, PiSpeakerSlash, PiCopy, PiUsersThree,
-  PiBellRinging, PiCaretDown, PiCaretUp, PiCheck, PiListBullets, PiBellSimple, PiKeyboard, PiFileText, PiFire, PiNotebook,
+  PiBellRinging, PiMapPin, PiCaretDown, PiCaretUp, PiCheck, PiListBullets, PiBellSimple, PiKeyboard, PiFileText, PiFire, PiNotebook,
+  PiMapTrifold, PiIdentificationCard, PiPolygon, PiTimer, PiProhibit, PiCarProfile, PiWifiSlash, PiCaretRight, PiSlidersHorizontal,
 } from 'react-icons/pi';
+import FichaMovil from './FichaMovil';
+import RutasIA from './RutasIA';
+import { MovilesTurno, PanelMovil } from './MapaEnVivo';
 import Reproductor from './Reproductor';
 import InformeTurno from './InformeTurno';
+import FotosDespacho from './FotosDespacho';
+import PrecisionIA from './PrecisionIA';
 import { Buscador, TarjetaUnidad, TableroUnidades, PanelAlertas, AyudaAtajos } from './Operador';
-import { claveUnidad } from './unidades';
+import { claveUnidad, estadoParada, ALERTAS_CON_SONIDO, MOTIVO_RECHAZO } from './unidades';
 import { COLOR, ESTADOS } from '../mapa/estados';
 import {
   IconoAPie, IconoCamara, IconoCategoria, IconoVehiculo, IconoSirena,
@@ -20,13 +26,15 @@ import { useTheme } from '../../context/ThemeContext';
 import MapaDespacho from './MapaDespacho';
 import * as api from '../../services/patrullajeService';
 import {
-  TURNOS, fmtKm, fmtMin, fmtHora, hoyLima, textoWhatsApp, ESTADO_DESPACHO, PRIORIDAD, ESTADO_INCIDENCIA,
+  TURNOS, fmtKm, fmtMin, fmtHora, hoyLima, textoWhatsApp, estadoDespacho, ORIGEN_LLEGADA, PRIORIDAD, ESTADO_INCIDENCIA,
   RESULTADOS_CIERRE, RESULTADOS_CANCELACION, textoResultado, fmtCrono, segDesde, distanciaM,
 } from './util';
 import { leerConfigSonido, guardarConfigSonido, sonar } from './sonido';
 import './CentroDespacho.css';
 
-const POLL_MS = 15000;
+const POLL_MS = 10000;
+// Novedades de la unidad (en camino, llegó) se quitan solas; el cierre desde la app queda hasta marcarlo visto.
+const NOVEDAD_MS = 3 * 60 * 1000;
 // Avisos: una incidencia urgente cuenta como "sin despachar" solo durante sus primeros minutos (las más viejas
 // ya las atendió el flujo normal aunque no pasaran por SIVECAM) y se muestran como máximo estas.
 const URGENTE_MIN = 30;
@@ -37,6 +45,7 @@ const limiteAtraso = (d, cfg) => Math.max((cfg.limite_min || 10) * 60, Math.roun
 
 // Capas que se muestran al entrar a cada pestaña. Luego el operador puede prender o apagar las que quiera.
 const CAPAS_POR_TAB = {
+  mapa:     { jurisdicciones: true,  moviles: true, offline: false, zonas: false, rutas: true,  incidencias: false },
   resumen:  { jurisdicciones: true,  moviles: true, offline: false, zonas: true,  rutas: false, incidencias: false },
   rutas:    { jurisdicciones: true,  moviles: true, offline: false, zonas: false, rutas: true,  incidencias: false },
   despacho: { jurisdicciones: true,  moviles: true, offline: false, zonas: false, rutas: false, incidencias: false },
@@ -45,7 +54,12 @@ const CAPAS_POR_TAB = {
   manual:   { jurisdicciones: true,  moviles: true, offline: false, zonas: true,  rutas: false, incidencias: false },
 };
 const ALERTAS_POLL_MS = 30000;
-const TAB_POR_TECLA = { 1: 'resumen', 2: 'rutas', 3: 'despacho', 4: 'unidades', 5: 'alertas', 6: 'manual' };
+// Vistas de la barra superior (como la presentación) y pestañas del panel lateral de "Incidencias"
+const VISTA_POR_TECLA = { 1: 'mapa', 2: 'ficha', 3: 'rutas', 4: 'incidencias', 5: 'reportes' };
+const TABS_PANEL = ['despacho', 'unidades', 'alertas', 'rutas', 'manual'];
+const HORAS_CALOR_INC = [[6, '6 h'], [24, '24 h'], [72, '72 h'], [168, '7 días'], [360, '15 días'], [720, '30 días'], [2160, '3 meses'], [4320, '6 meses'], [8760, '1 año']];
+const TURNOS_CALOR = [['', 'Todo el día'], ['MANANA', 'Mañana (6-14)'], ['TARDE', 'Tarde (14-22)'], ['NOCHE', 'Noche (22-6)']];
+
 
 const CentroDespacho = () => {
   const { user, hasModuleAccess, hasModuleOp } = useAuth();
@@ -62,7 +76,24 @@ const CentroDespacho = () => {
     crearManual: isSuper || hasModuleOp('rutas-manuales', 'create'),
   }), [isSuper, hasModuleAccess, hasModuleOp]);
 
-  const [tab, setTab] = useState('resumen');
+  const [vista, setVista] = useState('mapa');
+  const [verTurnos, setVerTurnos] = useState(false);
+  const [verLeyenda, setVerLeyenda] = useState(leerLeyenda);
+  // Paneles del mapa en vivo que el operador oculta para ver más mapa (se recuerda por equipo)
+  const [ocultos, setOcultos] = useState(() => { try { return JSON.parse(localStorage.getItem('cdp.ocultos')) ?? {}; } catch { return {}; } });
+  const alternarPanel = (k, valor) => setOcultos((o) => {
+    const n = { ...o, [k]: valor ?? !o[k] };
+    try { localStorage.setItem('cdp.ocultos', JSON.stringify(n)); } catch { /* sin almacenamiento */ }
+    return n;
+  });
+  // El mapa cambia de ancho al ocultar o mostrar un panel: Leaflet se reajusta con el evento resize
+  useEffect(() => { const t = setTimeout(() => window.dispatchEvent(new Event('resize')), 60); return () => clearTimeout(t); }, [ocultos.izq, ocultos.der]);
+  const alternarLeyenda = () => setVerLeyenda((v) => { try { localStorage.setItem('cdp.leyenda', v ? '0' : '1'); } catch { /* sin almacenamiento */ } return !v; });
+  const [tab, setTab] = useState('despacho');
+  const [fichaIssi, setFichaIssi] = useState(null);
+  const [calorInc, setCalorInc] = useState({ ver: false, horas: 72, turno: '', puntos: [], usadas: null });
+  const [cfgRutas, setCfgRutas] = useState(null);
+  const [movilPreferida, setMovilPreferida] = useState(null); // móvil elegida en el mapa en vivo para el próximo despacho
   const [estado, setEstado] = useState(null);
   const [moviles, setMoviles] = useState([]);
   const [zonas, setZonas] = useState([]);
@@ -75,6 +106,9 @@ const CentroDespacho = () => {
   const [turno, setTurno] = useState(null);
   const [fecha, setFecha] = useState(hoyLima());
   const [paradas, setParadas] = useState(6);
+  const [permanencia, setPermanencia] = useState(10); // minutos que la móvil debe quedarse en cada parada
+  const novedadesVistas = useRef(null);  // alertas de novedad en parada ya avisadas
+  const [elegidasRuta, setElegidasRuta] = useState(() => new Set()); // móviles que harán ruta inteligente (las elige el operador)
   const [planSel, setPlanSel] = useState(null);
   const [planHover, setPlanHover] = useState(null); // ruta bajo el cursor (en el mapa o en la lista)
   const [punto, setPunto] = useState(null);           // { lat, lng, incidencia? }
@@ -82,7 +116,7 @@ const CentroDespacho = () => {
   const [modoMapa, setModoMapa] = useState('ninguno');  // ninguno | punto | manual
   const [borrador, setBorrador] = useState([]);
   const [manual, setManual] = useState({ issi: '', titulo: '', ordenado_por: '', documento: '', notas: '', optimizar_orden: true });
-  const [capas, setCapas] = useState(CAPAS_POR_TAB.resumen);
+  const [capas, setCapas] = useState(CAPAS_POR_TAB.mapa);
   const [jurGeo, setJurGeo] = useState(null);
   const [verMas, setVerMas] = useState({ moviles: false, aPie: false, camaras: false });
   const [ocupado, setOcupado] = useState('');
@@ -114,6 +148,8 @@ const CentroDespacho = () => {
   const avisoTimer = useRef(null);
   const incVistas = useRef(null);      // ids de incidencias ya vistas (para sonar solo con las nuevas)
   const atrasoAvisado = useRef(new Set());
+  const despPrevios = useRef(null);       // último estado conocido de cada despacho (para ver qué cambió)
+  const [novedades, setNovedades] = useState([]);
 
   const avisar = useCallback((texto, tipo = 'ok') => {
     setAviso({ texto, tipo });
@@ -166,6 +202,21 @@ const CentroDespacho = () => {
   useEffect(() => { cargarEstado(); cargarMoviles(); cargarDespachos(); }, [cargarEstado, cargarMoviles, cargarDespachos]);
   useEffect(() => { api.obtenerJurisdicciones().then(setJurGeo).catch(() => {}); }, []);
   useEffect(() => { cargarPlanes(); cargarZonas(); }, [cargarPlanes, cargarZonas]);
+  // Si la ruta elegida ya no está (se reemplazó o anuló), se vuelven a ver todas
+  useEffect(() => {
+    if (planSel && !planes.some((p) => p.id === planSel)) setPlanSel(null);
+  }, [planes, planSel]);
+  // Rutas del turno: paradas hechas (las marca el celular al pasar) y rutas nuevas o anuladas desde otra pantalla
+  useEffect(() => {
+    if (!turno) return undefined;
+    const t = setInterval(() => { api.obtenerPlanes(fecha, turno).then(setPlanes).catch(() => {}); }, 30000); // sin aviso si falla: reintenta
+    return () => clearInterval(t);
+  }, [fecha, turno]);
+  // Las zonas se recalculan con cada delito nuevo que llega al motor: se refrescan cada 2 min
+  useEffect(() => {
+    const t = setInterval(cargarZonas, 120000);
+    return () => clearInterval(t);
+  }, [cargarZonas]);
   useEffect(() => { cargarIncidencias(); }, [cargarIncidencias]);
   useEffect(() => {
     const t = setInterval(() => { cargarMoviles(); cargarDespachos(); cargarIncidencias(); }, POLL_MS);
@@ -196,7 +247,7 @@ const CentroDespacho = () => {
   }, [cargarAlertas]);
 
   // Reloj de los cronómetros: solo corre mientras hay despachos abiertos
-  const hayAbiertos = despachos.some((d) => d.status === 'ASIGNADO' || d.status === 'EN_LUGAR');
+  const hayAbiertos = despachos.some((d) => d.status === 'ASIGNADO' || d.status === 'EN_LUGAR') || vista === 'rutas' || (vista === 'mapa' && !!unidadSel);
   useEffect(() => {
     if (!hayAbiertos) return undefined;
     const t = setInterval(() => setAhora(Date.now()), 1000);
@@ -222,6 +273,38 @@ const CentroDespacho = () => {
     avisar(`Incidencia urgente: ${nuevas[0].corto} (${nuevas[0].codigo}${nuevas[0].jurisdiccion ? `, ${nuevas[0].jurisdiccion}` : ''})${nuevas.length > 1 ? ` y ${nuevas.length - 1} más` : ''}.`, 'alerta');
   }, [incidencias, avisar]);
 
+  // Lo que reporta la unidad (novedad en parada, pide apoyo, reporte, no puede atender, sin respuesta): suena y avisa (solo las nuevas)
+  useEffect(() => {
+    const nov = alertas.activas.filter((a) => ALERTAS_CON_SONIDO.includes(a.type));
+    if (!novedadesVistas.current) { novedadesVistas.current = new Set(nov.map((a) => a.id)); return; }
+    const nuevas = nov.filter((a) => !novedadesVistas.current.has(a.id));
+    nuevas.forEach((a) => novedadesVistas.current.add(a.id));
+    if (!nuevas.length) return;
+    const urgente = nuevas.find((a) => ['APOYO', 'RECHAZO_DESPACHO', 'SIN_RESPUESTA'].includes(a.type)) ?? nuevas[0];
+    sonar(['APOYO', 'RECHAZO_DESPACHO', 'NOVEDAD_PARADA'].includes(urgente.type) ? 'alta' : 'atraso');
+    avisar(urgente.message, 'alerta');
+    if (nuevas.some((a) => a.type === 'NOVEDAD_PARADA')) cargarPlanes();
+    if (nuevas.some((a) => a.type === 'RECHAZO_DESPACHO')) cargarDespachos();
+  }, [alertas, avisar, cargarPlanes, cargarDespachos]);
+
+  // Mapa de calor de incidencias DELICTIVAS (6 h a 7 días): se carga al prenderlo y cada 2 min
+  const cargarCalorInc = useCallback(async (horas, turno) => {
+    try {
+      const r = await api.obtenerCalorIncidencias(horas, turno);
+      setCalorInc((c) => ({ ...c, puntos: r.rows.map((x) => [x.lat, x.lng]), usadas: r.horas }));
+      if (r.horas < r.pedidas) avisar(`El motor predictivo entrega hasta ${r.horas} h y sin filtro de turno: reinícialo para usar períodos largos.`, 'alerta');
+    } catch (e) { avisar(e.message, 'error'); }
+  }, [avisar]);
+  useEffect(() => {
+    if (!calorInc.ver) return undefined;
+    cargarCalorInc(calorInc.horas, calorInc.turno);
+    const t = setInterval(() => cargarCalorInc(calorInc.horas, calorInc.turno), 120000);
+    return () => clearInterval(t);
+  }, [calorInc.ver, calorInc.horas, calorInc.turno, cargarCalorInc]);
+  // Configuración del motor de rutas (para la cuenta del próximo recálculo)
+  const cargarCfgRutas = useCallback(() => { api.obtenerConfigRutas().then(setCfgRutas).catch(() => {}); }, []);
+  useEffect(() => { cargarCfgRutas(); }, [cargarCfgRutas, vista]);
+
   // Sonido: despacho que pasó el límite sin llegar (una sola vez por despacho)
   const atrasados = despachos.filter((d) => d.status === 'ASIGNADO' && segDesde(d.assigned_at, ahora) > limiteAtraso(d, sonido));
   useEffect(() => {
@@ -231,15 +314,76 @@ const CentroDespacho = () => {
     sonar('atraso');
   }, [atrasados]);
 
+  // Lo que hizo la unidad desde la app o detectó el GPS: confirmó en camino, llegó, cerró.
+  // Se compara con la carga anterior; en la primera carga solo se registra el estado.
+  useEffect(() => {
+    if (!despachos.length && !despPrevios.current) return;
+    const previos = despPrevios.current;
+    despPrevios.current = new Map(despachos.map((d) => [d.id, d]));
+    if (!previos) return;
+    const nuevas = [];
+    for (const d of despachos) {
+      const p = previos.get(d.id);
+      if (!p) continue;
+      const lugar = d.incident_code ?? 'el punto marcado';
+      if (!p.en_route_at && d.en_route_at && d.status === 'ASIGNADO') {
+        nuevas.push({ key: `e-${d.id}`, id: d.id, tipo: 'encamino', lat: d.lat, lng: d.lng,
+          texto: `${d.unit_code} aceptó y va en camino a ${lugar}`,
+          sub: `Lo confirmó desde la app${d.accepted_at ? ` en ${fmtCrono(segDesde(d.assigned_at, new Date(d.accepted_at).getTime()))}` : ''}.` });
+      }
+      if (!p.no_response_at && d.no_response_at && d.status === 'ASIGNADO' && !d.en_route_at) {
+        nuevas.push({ key: `s-${d.id}`, id: d.id, tipo: 'sinrespuesta', lat: d.lat, lng: d.lng,
+          texto: `${d.unit_code} no respondió en 15 s a ${lugar}`, sub: 'Llámalo por radio o reasigna la emergencia.' });
+      }
+      if (p.status === 'ASIGNADO' && d.result === 'RECHAZADO') {
+        nuevas.push({ key: `r-${d.id}`, id: d.id, tipo: 'rechazo', fija: true, lat: d.lat, lng: d.lng, despacho: d,
+          texto: `${d.unit_code} no puede atender ${lugar}`,
+          sub: `${MOTIVO_RECHAZO[d.reject_reason] ?? d.reject_reason}${d.reject_note ? `: ${d.reject_note}` : ''}. Reasigna la emergencia.` });
+      }
+      if (p.status === 'ASIGNADO' && d.status === 'EN_LUGAR') {
+        nuevas.push({ key: `l-${d.id}`, id: d.id, tipo: 'llegada', lat: d.lat, lng: d.lng,
+          texto: `${d.unit_code} llegó a ${lugar}`, sub: `Llegada ${ORIGEN_LLEGADA[d.arrival_source] ?? 'registrada'}${(d.respuesta_s ?? null) !== null ? `, en ${fmtCrono(d.respuesta_s)}` : ''}.` });
+      }
+      if ((p.status === 'ASIGNADO' || p.status === 'EN_LUGAR') && d.status === 'CERRADO' && d.closed_source === 'APP') {
+        nuevas.push({ key: `c-${d.id}`, id: d.id, tipo: 'cierre', fija: true, lat: d.lat, lng: d.lng,
+          texto: `${d.unit_code} terminó y cerró ${lugar}`,
+          sub: `${textoResultado(d.result)}${d.notes ? `: ${d.notes.split(' | ').pop()}` : ''}. La unidad quedó libre.` });
+      }
+    }
+    if (!nuevas.length) return;
+    const at = Date.now();
+    setNovedades((ns) => [...nuevas.map((n) => ({ ...n, at })), ...ns.filter((n) => !nuevas.some((x) => x.key === n.key))].slice(0, 12));
+    const cierre = nuevas.find((n) => n.tipo === 'cierre');
+    const malo = nuevas.find((n) => n.tipo === 'rechazo' || n.tipo === 'sinrespuesta');
+    sonar(malo ? 'alta' : cierre ? 'cierre' : 'unidad');
+    avisar(malo ? `${malo.texto}. ${malo.sub}` : cierre ? `${cierre.texto}. ${cierre.sub}` : nuevas[0].texto, malo ? 'alerta' : 'ok');
+  }, [despachos, avisar]);
+
+  // Las novedades que no son cierres se van solas después de unos minutos
+  useEffect(() => {
+    setNovedades((ns) => (ns.some((n) => !n.fija && ahora - n.at > NOVEDAD_MS) ? ns.filter((n) => n.fija || ahora - n.at <= NOVEDAD_MS) : ns));
+  }, [ahora]);
+  const quitarNovedad = (key) => setNovedades((ns) => ns.filter((n) => n.key !== key));
+  const recientes = useMemo(() => new Set(novedades.map((n) => n.id)), [novedades]);
+
   // ─── Acciones ─────────────────────────────────────────────────────────────
   const generar = async () => {
     setOcupado('generar');
     try {
-      const r = await api.generarRutas({ turno, fecha, paradas_por_movil: paradas });
-      const sin = r.jurisdicciones_sin_movil?.length ? ` Sin móvil con GPS: ${r.jurisdicciones_sin_movil.join(', ')}.` : '';
-      avisar(`Rutas generadas para ${r.planes.length} móviles, cada una en su jurisdicción${r.moviles_con_ruta_manual ? ` (${r.moviles_con_ruta_manual} conservan su ruta manual)` : ''}.${sin}`, sin ? 'alerta' : 'ok');
+      const issis = [...elegidasRuta].filter((i) => enLinea.some((m) => m.issi === i));
+      if (!issis.length) { avisar('Elige al menos una móvil para la ruta inteligente.', 'error'); return; }
+      const r = await api.generarRutas({ turno, fecha, paradas_por_movil: paradas, permanencia_min: permanencia, issis });
+      const sinRuta = issis.length - r.planes.length;
+      avisar(`Ruta inteligente para ${r.planes.length} ${r.planes.length === 1 ? 'móvil' : 'móviles'}, cada una en su jurisdicción. Ya la ven en el celular.`
+        + `${sinRuta > 0 ? ` ${sinRuta} no recibieron ruta (tienen ruta manual o no hay zonas en su jurisdicción).` : ''}`, sinRuta > 0 ? 'alerta' : 'ok');
+      setElegidasRuta(new Set());
       setCobertura(null);
       await cargarPlanes();
+      // Mostrar en el mapa lo que se acaba de generar: capa de rutas encendida, la ruta nueva resaltada y encuadrada
+      setCapas((c) => ({ ...c, rutas: true }));
+      setPlanSel(r.planes.length === 1 ? r.planes[0].id : null);
+      const puntos = r.planes.flatMap((p) => [...(Array.isArray(p.route) ? p.route : []), ...p.stops.map((s) => [s.lat, s.lng])]);
+      if (puntos.length) setEncuadre(puntos);
     } catch (e) { avisar(e.message, 'error'); } finally { setOcupado(''); }
   };
 
@@ -267,10 +411,33 @@ const CentroDespacho = () => {
   };
 
   // Cambiar de pestaña aplica sus capas por defecto (solo al cambiar, no si ya estaba en ella)
+  // Las pestañas del panel lateral viven en la vista "Incidencias"
   const cambiarTab = (key) => {
-    if (key === tab) return;
+    if (TABS_PANEL.includes(key) && vista !== 'incidencias') setVista('incidencias');
+    if (key === tab && vista === 'incidencias') return;
+    if (key !== tab) setModoMapa('ninguno'); // al cambiar de pestaña se deja de marcar en el mapa
     setTab(key);
     if (CAPAS_POR_TAB[key]) setCapas(CAPAS_POR_TAB[key]);
+  };
+  const cambiarVista = (v) => {
+    if (v === vista) return;
+    setModoMapa('ninguno');
+    setVista(v);
+    if (v === 'mapa') setCapas(CAPAS_POR_TAB.mapa);
+    if (v === 'incidencias') setCapas(CAPAS_POR_TAB[tab] ?? CAPAS_POR_TAB.despacho);
+  };
+  const abrirFicha = (issi) => { if (issi) setFichaIssi(issi); cambiarVista('ficha'); };
+  const verEnMapa = (issi) => {
+    cambiarVista('mapa');
+    const m = issi ? moviles.find((x) => x.issi === issi) : null;
+    if (m) seleccionarUnidad(m);
+  };
+  // "Despachar a incidencia" desde el panel de la móvil: si ya hay una emergencia abierta la envía; si no, abre Incidencias
+  const despacharMovil = (m) => {
+    if (punto) { asignar({ issi: m.issi, id: m.issi, codigo: m.codigo, ocupada: !!m.despacho_abierto }, 'MOVIL'); return; }
+    setMovilPreferida({ issi: m.issi, codigo: m.codigo });
+    cambiarTab('despacho');
+    avisar(`Elige la incidencia (o marca el punto) y envía ${m.codigo} con el botón de arriba.`, 'alerta');
   };
 
   // p: { lat, lng, incidencia?, group_id?, referencia?, enviados? }. Todas las unidades enviadas desde esta
@@ -279,6 +446,7 @@ const CentroDespacho = () => {
     const inc = p.incidencia;
     const punto0 = { ...p, group_id: p.group_id ?? (inc ? `inc-${inc.id}` : nuevoGrupo()), enviados: p.enviados ?? [] };
     setPunto(punto0);
+    setModoMapa((m) => (m === 'punto' ? 'ninguno' : m)); // ya hay punto: la cruz no debe quedar activa
     setSugerencia(null);
     setCierre(null);
     setVerMas({ moviles: false, aPie: false, camaras: false });
@@ -296,6 +464,14 @@ const CentroDespacho = () => {
       : null,
     enviados: unidades.map((u) => ({ codigo: u.unit_code, tipo: u.resource_type, id: u.unit_issi })),
   });
+
+  // La unidad no pudo atender: se vuelve a abrir la emergencia (mismo grupo) para enviar otra
+  const reasignar = (nv) => {
+    const d = nv.despacho ?? despachos.find((x) => x.id === nv.id);
+    if (!d) return;
+    setNovedades((ns) => ns.filter((n) => n.key !== nv.key));
+    pedirRefuerzo(d, []);
+  };
 
   // tipoRecurso: 'MOVIL' (radio fija del vehículo), 'RADIO' (portátil) o 'BODYCAM'
   const asignar = async (r, tipoRecurso = 'MOVIL') => {
@@ -431,6 +607,8 @@ const CentroDespacho = () => {
 
   // Atajos de teclado (no actúan mientras se escribe en un campo). Leen el estado actual por una ref.
   const atajosRef = useRef(null);
+  const cambiarVistaRef = useRef(null);
+  cambiarVistaRef.current = cambiarVista;
   atajosRef.current = { punto, sugerencia, despachos, incidencias, puede, modoMapa, unidadSel, verAtajos, cierre };
   useEffect(() => {
     const onKey = (e) => {
@@ -445,12 +623,12 @@ const CentroDespacho = () => {
         else if (s.cierre) setCierre(null);
         else if (s.modoMapa !== 'ninguno') setModoMapa('ninguno');
         else if (s.unidadSel) { setUnidadSel(null); setRecorrido(null); }
-        else if (s.punto) { setPunto(null); setSugerencia(null); }
+        else if (s.punto) { setPunto(null); setSugerencia(null); setModoMapa('ninguno'); }
         else setPuntoBusqueda(null);
         return;
       }
       if (k === '/') { e.preventDefault(); buscadorRef.current?.focus(); return; }
-      if (TAB_POR_TECLA[k]) { cambiarTab(TAB_POR_TECLA[k]); return; }
+      if (VISTA_POR_TECLA[k]) { cambiarVistaRef.current(VISTA_POR_TECLA[k]); return; }
       const key = k.toLowerCase();
       if (key === 'n') { cambiarTab('despacho'); setModoMapa('punto'); return; }
       if (key === 'e') {
@@ -545,8 +723,8 @@ const CentroDespacho = () => {
   ).sort(([a], [b]) => a.localeCompare(b));
 
   const renderPlan = (p) => {
-    const visitadas = p.stops.filter((s) => s.visited_at).length;
-    const verificada = p.stops.some((s) => s.checked_at);
+    const visitadas = p.stops.filter((s) => s.completed_at || s.visited_at).length;
+    const verificada = p.stops.some((s) => s.checked_at || s.completed_at || s.arrived_at);
     const abierto = planSel === p.id;
     return (
       <div key={p.id} className={`cdp-plan${abierto ? ' abierto' : ''}`}>
@@ -571,13 +749,20 @@ const CentroDespacho = () => {
             )}
             <ol className="cdp-stops">
               {p.stops.map((s) => (
-                <li key={s.id} className={s.visited_at ? 'visitada' : ''}>
+                <li key={s.id} className={estadoParada(s)?.clase ?? ''}>
                   <span className="cdp-stop-n">{s.order}</span>
                   <div>
+                    {estadoParada(s) && (
+                      <div className={`cdp-stop-estado ${estadoParada(s).clase}`}>
+                        {estadoParada(s).texto}
+                        {s.completed_at ? ` a las ${fmtHora(s.completed_at)}, permaneció ${Math.round((s.dwell_s ?? 0) / 60)} de ${s.dwell_min} min`
+                          : s.arrived_at && !s.visited_at ? ` desde las ${fmtHora(s.arrived_at)} (${s.dwell_min} min de permanencia)` : ''}
+                      </div>
+                    )}
                     <div>{s.reason || 'Parada'}</div>
                     <small>
                       {s.dwell_min} min de permanencia
-                      {s.checked_at && (s.visited_at
+                      {!s.completed_at && s.checked_at && (s.visited_at
                         ? `. Visitada a las ${fmtHora(s.visited_at)}, permaneció ${Math.round((s.dwell_s ?? 0) / 60)} de ${s.dwell_min} min${(s.dwell_s ?? 0) / 60 >= s.dwell_min ? ' (cumplida)' : ' (menos de lo planificado)'}`
                         : `. No visitada${(s.min_dist_m ?? null) !== null ? `, lo más cerca que pasó: ${fmtKm(s.min_dist_m)}` : ''}`)}
                     </small>
@@ -612,8 +797,38 @@ const CentroDespacho = () => {
   )
     .map((g) => ({ ...g, unidades: g.unidades.sort((a, b) => new Date(a.assigned_at) - new Date(b.assigned_at)) }))
     .sort((a, b) => Number(b.activo) - Number(a.activo) || new Date(b.unidades.at(-1).assigned_at) - new Date(a.unidades.at(-1).assigned_at));
+  const vistas = [
+    { key: 'mapa', label: 'Mapa en vivo', icon: PiMapTrifold },
+    { key: 'ficha', label: 'Ficha de móvil', icon: PiIdentificationCard },
+    { key: 'rutas', label: 'Rutas inteligentes', icon: PiPath, show: puede.patrullaje || puede.manual },
+    { key: 'incidencias', label: 'Incidencias', icon: PiSiren, contador: abiertos.length + urgentes.length },
+    { key: 'reportes', label: 'Reportes', icon: PiChartBar, contador: alertas.activas.filter((a) => !a.acknowledged_at).length },
+  ].filter((v) => v.show !== false);
+  const generadorRutas = (
+    <>
+      <p className="cdp-muted">
+        Cada móvil elegida recibe las zonas de riesgo delictivo de <b>su jurisdicción</b> (con los pesos del motor), en el orden más corto
+        por calles, y la ve en la app. Si le asignas un despacho, el despacho manda y luego retoma la ruta.
+      </p>
+      <ElegirMovilesRuta moviles={enLinea} elegidas={elegidasRuta} setElegidas={setElegidasRuta} />
+      <div className="cdp-row">
+        <label className="cdp-inline">Paradas
+          <select value={paradas} onChange={(e) => setParadas(Number(e.target.value))}>
+            {[4, 5, 6, 7, 8, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <label className="cdp-inline" title="Minutos que la móvil debe quedarse en cada parada antes de reportar área despejada">Permanencia
+          <select value={permanencia} onChange={(e) => setPermanencia(Number(e.target.value))}>
+            {[3, 5, 10, 15, 20, 30, 45].map((n) => <option key={n} value={n}>{n} min</option>)}
+          </select>
+        </label>
+      </div>
+      <button className="cdp-btn primario ancho" disabled={!!ocupado || !elegidasRuta.size} onClick={generar}>
+        <PiPath size={15} /> {ocupado === 'generar' ? 'Generando' : elegidasRuta.size ? `Generar ruta para ${elegidasRuta.size} ${elegidasRuta.size === 1 ? 'móvil' : 'móviles'}` : 'Elige las móviles'}
+      </button>
+    </>
+  );
   const tabs = [
-    { key: 'resumen', label: 'Resumen', icon: PiChartBar, show: true },
     { key: 'rutas', label: 'Rutas', icon: PiPath, show: puede.patrullaje || puede.manual || puede.despacho },
     { key: 'despacho', label: 'Despacho', icon: PiSiren, show: puede.despacho, contador: abiertos.length },
     { key: 'unidades', label: 'Unidades', icon: PiListBullets, show: true },
@@ -624,8 +839,63 @@ const CentroDespacho = () => {
   const despachoPorRecurso = new Map(abiertos.map((d) => [`${d.resource_type}:${d.unit_issi}`, d]));
   const unidadSelObj = unidadSel ? [...moviles, ...aPie].find((u) => claveUnidad(u) === unidadSel) ?? null : null;
 
+  const actualizarTodo = () => { cargarEstado(); cargarMoviles(); cargarPlanes(); cargarZonas(); cargarIncidencias(); cargarDespachos(); cargarAlertas(); cargarCfgRutas(); if (aPieCargado.current) cargarAPie(); };
+  const movilSel = vista === 'mapa' && unidadSelObj?.tipo === 'MOVIL' ? unidadSelObj : null;
+
   return (
-    <div className="cdp-page">
+    <div className="cdp-page cdx">
+      <header className="cdx-top">
+        <div className="cdx-marca">
+          <span className="cdx-logo"><PiShieldCheck size={18} /></span>
+          <div><b>Serenazgo SJL</b><small>Central de despacho de móviles</small></div>
+        </div>
+        <nav className="cdx-tabs" aria-label="Vistas">
+          {vistas.map(({ key, label, icon, contador }) => (
+            <button key={key} className={vista === key ? 'activo' : ''} onClick={() => cambiarVista(key)}>
+              {createElement(icon, { size: 15 })} {label}
+              {contador > 0 && <span className="cdp-contador">{contador}</span>}
+            </button>
+          ))}
+        </nav>
+        <div className="cdx-der">
+          {(() => {
+            // Turno en curso: solo se muestra. Para revisar rutas y reportes de otro turno se abre "Ver otro turno".
+            const actual = estado?.turno_actual;
+            const enCurso = !actual || (turno === actual.shift && fecha === actual.fecha);
+            const t = TURNOS.find((x) => x.value === turno);
+            const cambiarTurno = (nt, nf) => { setTurno(nt); setFecha(nf); setPlanSel(null); setCobertura(null); setCalor(null); setVerCalor(false); };
+            return (
+              <div className="cdx-turno-wrap">
+                <button className={`cdx-turno${enCurso ? '' : ' pasado'}`} onClick={() => setVerTurnos((v) => !v)}
+                  title={enCurso ? 'Turno en curso. Clic para revisar otro turno' : 'Estás viendo un turno anterior'}>
+                  <i />
+                  {enCurso ? `Turno ${t?.label.toLowerCase() ?? ''}` : `Viendo ${t?.label.toLowerCase() ?? ''} del ${fecha.split('-').reverse().slice(0, 2).join('/')}`}
+                </button>
+                {!enCurso && actual && <button className="cdp-link" onClick={() => { cambiarTurno(actual.shift, actual.fecha); setVerTurnos(false); }}>Volver al actual</button>}
+                {verTurnos && (
+                  <div className="cdx-turno-pop">
+                    <b>Ver otro turno</b>
+                    <small className="cdp-muted">Cambia las rutas y reportes que ves. El mapa en vivo siempre es de ahora.</small>
+                    <input aria-label="Fecha" type="date" value={fecha} max={actual?.fecha} onChange={(e) => cambiarTurno(turno, e.target.value)} />
+                    <div className="ria-chips">
+                      {TURNOS.map((x) => <button key={x.value} className={turno === x.value ? 'on' : ''} onClick={() => cambiarTurno(x.value, fecha)}>{x.label}</button>)}
+                    </div>
+                    <button className="cdp-btn mini" onClick={() => setVerTurnos(false)}>Listo</button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+          <button className="cdp-icon-btn" title="Atajos de teclado (?)" aria-label="Atajos de teclado" onClick={() => setVerAtajos((v) => !v)}><PiKeyboard size={17} /></button>
+          <button className="cdp-icon-btn" title="Actualizar todo" aria-label="Actualizar todo" onClick={actualizarTodo}><PiArrowClockwise size={17} /></button>
+        </div>
+      </header>
+
+      <div className={`cdx-main v-${vista}`}>
+      {vista === 'mapa' && !ocultos.izq && (
+        <MovilesTurno moviles={moviles} despachos={despachos} unidadSel={unidadSel} onSelect={(m) => { seleccionarUnidad(m); alternarPanel('der', false); }} onOcultar={() => alternarPanel('izq', true)} />
+      )}
+      {(vista === 'mapa' || vista === 'incidencias') && (
       <div className="cdp-mapwrap">
         <MapaDespacho
           moviles={moviles} zonas={zonas} planes={planes} incidencias={incidencias}
@@ -637,8 +907,50 @@ const CentroDespacho = () => {
           unidadSel={unidadSel} unidadSelObj={unidadSelObj} onSelectUnidad={(u) => seleccionarUnidad(u, false)}
           recorrido={recorrido} puntoBusqueda={puntoBusqueda}
           reproduccion={reproEstado} calor={verCalor ? calor : null}
+          calorIncidencias={calorInc.ver ? calorInc.puntos : null}
         />
-        <BarraMapa capas={capas} setCapas={setCapas} />
+        {/* Una sola barra de capas (arriba). La leyenda se abre desde aquí y se muestra abajo. */}
+        {/* Esquina izquierda: mostrar la lista de móviles (si está oculta) y la barra de capas */}
+        <div className="cdx-esquina izq">
+          {vista === 'mapa' && ocultos.izq && (
+            <button className="cdx-ico" onClick={() => alternarPanel('izq', false)} title="Mostrar móviles en turno" aria-label="Mostrar móviles en turno"><PiListBullets size={16} /></button>
+          )}
+          <button className={`cdx-ico${ocultos.capas ? '' : ' on'}`} onClick={() => alternarPanel('capas')} title={ocultos.capas ? 'Mostrar capas' : 'Ocultar capas'} aria-label="Capas del mapa">
+            <PiSlidersHorizontal size={16} />
+          </button>
+        </div>
+        {vista === 'mapa' && ocultos.der && (
+          <div className="cdx-esquina der">
+            <button className="cdx-ico" onClick={() => alternarPanel('der', false)} title={movilSel ? `Mostrar ${movilSel.codigo}` : 'Mostrar avisos del turno'} aria-label="Mostrar panel derecho">
+              <PiBellSimple size={16} />
+              {alertas.activas.length > 0 && <span className="cdx-badge">{alertas.activas.length}</span>}
+            </button>
+          </div>
+        )}
+        {!ocultos.capas && <div className={`cdx-chips-mapa${vista === 'mapa' && ocultos.izq ? ' corrida' : ''}`}>
+          {[
+            ['moviles', 'Móviles', PiCarProfile], ['offline', 'Sin reporte', PiWifiSlash], ['rutas', 'Rutas', PiPath],
+            ['zonas', 'Zonas de riesgo', PiWarning], ['incidencias', 'Incidencias', PiMapPin], ['jurisdicciones', 'Jurisdicciones', PiPolygon],
+          ].map(([k, l, I]) => (
+            <button key={k} className={capas[k] ? 'on' : ''} onClick={() => setCapas((c) => ({ ...c, [k]: !c[k] }))}>{createElement(I, { size: 14 })} {l}</button>
+          ))}
+          <button className={calorInc.ver ? 'on' : ''} onClick={() => setCalorInc((c) => ({ ...c, ver: !c.ver }))}><PiFire size={14} /> Calor de delitos</button>
+          <button className={verLeyenda ? 'on' : ''} onClick={alternarLeyenda}><PiEye size={14} /> Leyenda</button>
+        </div>}
+        {calorInc.ver && (
+          <div className="cdx-calor-ley">
+            <span title="Solo incidencias delictivas: robos, hurtos, daños, extorsión, vida, secuestro, drogas y bandas">Delitos ·</span>
+            <select value={calorInc.horas} onChange={(e) => setCalorInc((c) => ({ ...c, horas: Number(e.target.value) }))} aria-label="Ventana del mapa de calor">
+              {HORAS_CALOR_INC.map(([h, l]) => <option key={h} value={h}>{l}</option>)}
+            </select>
+            <select value={calorInc.turno} onChange={(e) => setCalorInc((c) => ({ ...c, turno: e.target.value }))} aria-label="Turno del mapa de calor">
+              {TURNOS_CALOR.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <span className="cdx-grad"><small>Baja</small><i /><small>Alta</small></span>
+            <small className="cdp-muted">{calorInc.puntos.length} {calorInc.puntos.length === 1 ? 'delito' : 'delitos'}{calorInc.usadas && calorInc.usadas < calorInc.horas ? ` (${calorInc.usadas} h)` : ''}</small>
+          </div>
+        )}
+        {verLeyenda && <BarraMapa />}
         {modoMapa !== 'ninguno' && (
           <div className="cdp-banner">
             <PiCrosshair size={16} />
@@ -655,7 +967,7 @@ const CentroDespacho = () => {
           </div>
         )}
         {aviso && <div className={`cdp-aviso ${aviso.tipo}`} role="status">{aviso.texto}</div>}
-        {unidadSelObj && (
+        {unidadSelObj && !movilSel && (
           <TarjetaUnidad
             u={unidadSelObj} despacho={despachoPorRecurso.get(unidadSel)} plan={unidadSelObj.tipo === 'MOVIL' ? planes.find((p) => p.unit_issi === unidadSelObj.issi) : null}
             puede={puede} hayPunto={!!punto} recorridoActivo={recorrido?.key === unidadSel} cargandoRecorrido={ocupado === `rec-${unidadSel}`}
@@ -671,33 +983,67 @@ const CentroDespacho = () => {
           <Reproductor unidad={repro} fecha={fecha} turno={turno} avisar={avisar}
             onEstado={setReproEstado} onCerrar={() => { setRepro(null); setReproEstado(null); }} />
         )}
-        {verInforme && <InformeTurno fecha={fecha} turno={turno} onCerrar={() => setVerInforme(false)} avisar={avisar} />}
       </div>
+      )}
 
-      <aside className="cdp-panel">
-        <header className="cdp-head">
-          <div>
-            <h2>Despacho y Patrullaje</h2>
-            <span className="cdp-sub">GPS de radios, bodycams y motor predictivo</span>
+      {vista === 'mapa' && !ocultos.der && (movilSel ? (
+        <PanelMovil
+          key={movilSel.issi} movil={movilSel} plan={planes.find((p) => p.unit_issi === movilSel.issi) ?? null}
+          despacho={despachoPorRecurso.get(unidadSel)} cfgRecalculo={cfgRutas?.recalc_min ?? null} ahora={ahora} puede={puede} avisar={avisar}
+          onCerrar={() => { setUnidadSel(null); setRecorrido(null); }}
+          onFicha={() => abrirFicha(movilSel.issi)}
+          onRutas={() => cambiarVista('rutas')}
+          onDespachar={() => despacharMovil(movilSel)}
+          onCambio={() => { cargarPlanes(); cargarMoviles(); }}
+          onOcultar={() => alternarPanel('der', true)}
+        />
+      ) : (
+        <aside className="mv-der">
+          <div className="mv-der-head">
+            <div><b>Avisos del turno</b><small className="cdp-muted mv-sub">Elige una móvil para ver su ficha</small></div>
+            <button className="cdp-icon-btn" title="Ocultar panel" aria-label="Ocultar panel" onClick={() => alternarPanel('der', true)}><PiCaretRight size={14} /></button>
           </div>
-          <div className="cdp-head-acc">
-            <button className="cdp-icon-btn" title="Atajos de teclado (?)" aria-label="Atajos de teclado" onClick={() => setVerAtajos((v) => !v)}>
-              <PiKeyboard size={17} />
-            </button>
-            <button className="cdp-icon-btn" title="Actualizar todo" aria-label="Actualizar todo"
-              onClick={() => { cargarEstado(); cargarMoviles(); cargarPlanes(); cargarZonas(); cargarIncidencias(); cargarDespachos(); cargarAlertas(); if (aPieCargado.current) cargarAPie(); }}>
-              <PiArrowClockwise size={17} />
-            </button>
-          </div>
-        </header>
+          <PanelAvisos
+            atrasados={atrasados} ahora={ahora} sonido={sonido} cambiarSonido={cambiarSonido} urgentes={urgentes}
+            novedades={novedades} onVisto={quitarNovedad}
+            onIncidencia={(i) => elegirPunto({ lat: i.lat, lng: i.lon, incidencia: i })}
+            onDespacho={(d) => setEncuadre([[d.lat, d.lng]])} onReasignar={reasignar}
+          />
+          <PanelAlertas alertas={{ activas: alertas.activas, historial: [] }} ahora={ahora} puede={puede.cerrar || puede.anular} onAtender={atenderAlerta} onVer={verAlerta} compacto />
+        </aside>
+      ))}
 
-        <div className="cdp-turno">
-          <select aria-label="Turno" value={turno ?? ''} onChange={(e) => { setTurno(e.target.value); setPlanSel(null); setCobertura(null); setCalor(null); setVerCalor(false); }}>
-            {TURNOS.map((t) => <option key={t.value} value={t.value}>Turno {t.label.toLowerCase()} ({t.horas})</option>)}
-          </select>
-          <input aria-label="Fecha" type="date" value={fecha} onChange={(e) => { setFecha(e.target.value); setPlanSel(null); setCobertura(null); setCalor(null); setVerCalor(false); }} />
+      {vista === 'ficha' && (
+        <FichaMovil moviles={moviles} issi={fichaIssi} setIssi={setFichaIssi} onVerEnMapa={verEnMapa} avisar={avisar} puedeEditar={puede.anular || puede.cerrar} oscuro={dark} />
+      )}
+
+      {vista === 'rutas' && (
+        <RutasIA planes={planes} moviles={moviles} alertas={alertas.activas} zonas={zonas} puede={puede} avisar={avisar} ahora={ahora} oscuro={dark}
+          onCambio={() => { cargarPlanes(); cargarCfgRutas(); }} generador={generadorRutas} onRutaManual={() => cambiarTab('manual')} />
+      )}
+
+      {vista === 'reportes' && (
+        <div className="rp-page">
+          <div className="rp-col">
+            <Resumen
+              estado={estado} enLinea={enLinea.length} metricas={metricas} planes={planes} zonas={zonas}
+              cobertura={cobertura} turno={turno} ocupado={ocupado} onVerificar={verificarTodo} sinMovil={sinMovil}
+              calor={calor} verCalor={verCalor} onCalor={() => { if (calor) setVerCalor((v) => !v); else cargarCalor(); }} onRecargarCalor={cargarCalor}
+              onInforme={() => setVerInforme(true)}
+              bitacora={bitacora} bitacoraFiltro={bitacoraFiltro} setBitacoraFiltro={setBitacoraFiltro} onBitacora={cargarBitacora}
+            />
+          </div>
+          <div className="rp-col">
+            <div className="fm-card"><h3>Alertas del turno</h3>
+              <PanelAlertas alertas={alertas} ahora={ahora} puede={puede.cerrar || puede.anular} onAtender={atenderAlerta} onVer={(a) => { cambiarVista('mapa'); verAlerta(a); }} />
+            </div>
+            <PrecisionIA />
+          </div>
         </div>
+      )}
 
+      {vista === 'incidencias' && (
+      <aside className="cdp-panel">
         <Buscador
           moviles={moviles} aPie={aPie} incidencias={incidencias} inputRef={buscadorRef} buscarDireccion={api.buscarDireccion}
           onUnidad={(u) => seleccionarUnidad(u)}
@@ -715,32 +1061,29 @@ const CentroDespacho = () => {
         </nav>
 
         <div className="cdp-body">
-          {tab === 'resumen' && (
-            <Resumen
-              estado={estado} enLinea={enLinea.length} metricas={metricas} planes={planes} zonas={zonas}
-              cobertura={cobertura} turno={turno} ocupado={ocupado} onVerificar={verificarTodo} sinMovil={sinMovil}
-              calor={calor} verCalor={verCalor} onCalor={() => (calor ? setVerCalor((v) => !v) : cargarCalor())} onRecargarCalor={cargarCalor}
-              onInforme={() => setVerInforme(true)}
-              bitacora={bitacora} bitacoraFiltro={bitacoraFiltro} setBitacoraFiltro={setBitacoraFiltro} onBitacora={cargarBitacora}
-            />
-          )}
-
           {tab === 'rutas' && (
             <section>
               {puede.generar && (
                 <div className="cdp-card">
                   <h3>Rutas inteligentes del turno</h3>
                   <p className="cdp-muted">
-                    Cada móvil con GPS recibe las zonas de mayor riesgo de <b>su jurisdicción</b>, en el orden más corto por calles.
+                    Elige qué móviles harán ruta inteligente. Cada una recibe las zonas de riesgo delictivo de <b>su jurisdicción</b>,
+                    en el orden más corto por calles, y la ve en el celular. Si le asignas un despacho, el despacho manda y luego retoma la ruta.
                   </p>
+                  <ElegirMovilesRuta moviles={enLinea} elegidas={elegidasRuta} setElegidas={setElegidasRuta} />
                   <div className="cdp-row">
                     <label className="cdp-inline">Paradas por móvil
                       <select value={paradas} onChange={(e) => setParadas(Number(e.target.value))}>
                         {[4, 5, 6, 7, 8, 10].map((n) => <option key={n} value={n}>{n}</option>)}
                       </select>
                     </label>
-                    <button className="cdp-btn primario" disabled={!!ocupado || !enLinea.length} onClick={generar}>
-                      <PiPath size={15} /> {ocupado === 'generar' ? 'Generando' : 'Generar rutas'}
+                    <label className="cdp-inline" title="Minutos que la móvil debe quedarse en cada parada antes de reportar área despejada">Permanencia
+                      <select value={permanencia} onChange={(e) => setPermanencia(Number(e.target.value))}>
+                        {[3, 5, 10, 15, 20, 30, 45].map((n) => <option key={n} value={n}>{n} min</option>)}
+                      </select>
+                    </label>
+                    <button className="cdp-btn primario" disabled={!!ocupado || !elegidasRuta.size} onClick={generar}>
+                      <PiPath size={15} /> {ocupado === 'generar' ? 'Generando' : elegidasRuta.size ? `Generar ruta para ${elegidasRuta.size} ${elegidasRuta.size === 1 ? 'móvil' : 'móviles'}` : 'Elige las móviles'}
                     </button>
                   </div>
                 </div>
@@ -809,7 +1152,7 @@ const CentroDespacho = () => {
                           : `${punto.lat.toFixed(5)}, ${punto.lng.toFixed(5)}${sugerencia?.jurisdiccion ? `, ${sugerencia.jurisdiccion.nombre}` : ''}`}
                       </small>
                     </div>
-                    <button className="cdp-icon-btn" aria-label="Cerrar" onClick={() => { setPunto(null); setSugerencia(null); }}><PiXCircle size={17} /></button>
+                    <button className="cdp-icon-btn" aria-label="Cerrar" onClick={() => { setPunto(null); setSugerencia(null); setModoMapa('ninguno'); }}><PiXCircle size={17} /></button>
                   </div>
                   <label className="cdp-field">Referencia para quien va (opcional)
                     <input value={punto.referencia ?? ''} onChange={(e) => setPunto((p) => ({ ...p, referencia: e.target.value }))} />
@@ -818,10 +1161,20 @@ const CentroDespacho = () => {
                     <div className="cdp-enviados">
                       {punto.enviados.map((u) => <b key={`${u.tipo}-${u.id}`}><PiCheck size={12} /> {u.codigo}</b>)}
                       <span>{punto.enviados.length === 1 ? 'en camino' : 'en camino'}. ¿Hace falta otra unidad?</span>
-                      <button className="cdp-btn mini primario" onClick={() => { setPunto(null); setSugerencia(null); }}>Listo</button>
+                      <button className="cdp-btn mini primario" onClick={() => { setPunto(null); setSugerencia(null); setModoMapa('ninguno'); }}>Listo</button>
                     </div>
                   )}
 
+                  {movilPreferida && puede.asignar && !punto.enviados.some((u) => u.id === movilPreferida.issi) && (
+                    <div className="cdx-preferida">
+                      <span>Elegiste <b>{movilPreferida.codigo}</b> en el mapa en vivo.</span>
+                      <button className="cdp-btn mini primario" disabled={!!ocupado}
+                        onClick={() => { asignar({ issi: movilPreferida.issi, id: movilPreferida.issi, codigo: movilPreferida.codigo, ...(sugerencia?.ranking?.find((r) => r.issi === movilPreferida.issi) ?? {}) }, 'MOVIL'); setMovilPreferida(null); }}>
+                        Enviar {movilPreferida.codigo}
+                      </button>
+                      <button className="cdp-link" onClick={() => setMovilPreferida(null)}>Quitar</button>
+                    </div>
+                  )}
                   {ocupado === 'sugerir' && <Cargando />}
                   {sugerencia && (
                     <>
@@ -864,6 +1217,16 @@ const CentroDespacho = () => {
                               <small>{c.tipo === 'VECINAL' ? 'Vecinal' : c.modelo}{c.megafono ? ', megáfono' : ''}</small>
                             </div>
                             {c.megafono && <PiMegaphone size={14} className="cdp-muted" title="Tiene megáfono" />}
+                            {puede.asignar && (
+                              <button className="cdp-icon-btn" title="Alerta de cámara: lo que se vio aquí suma como punto caliente para las rutas" aria-label="Alerta de cámara"
+                                onClick={async () => {
+                                  const nota = window.prompt(`¿Qué se vio en la cámara ${c.codigo}?`);
+                                  if (!nota?.trim()) return;
+                                  try { await api.crearAlertaCamara({ lat: punto.lat, lng: punto.lng, camara: c.codigo, nota: nota.trim() }); avisar('Alerta de cámara registrada: las rutas inteligentes la tomarán como punto caliente.'); cargarAlertas(); } catch (e) { avisar(e.message, 'error'); }
+                                }}>
+                                <PiWarning size={14} />
+                              </button>
+                            )}
                             <button className="cdp-icon-btn" title="Copiar el código para buscarla en el visor de cámaras" aria-label="Copiar código" onClick={() => copiar(c.codigo)}>
                               <PiCopy size={14} />
                             </button>
@@ -878,8 +1241,9 @@ const CentroDespacho = () => {
 
               <PanelAvisos
                 atrasados={atrasados} ahora={ahora} sonido={sonido} cambiarSonido={cambiarSonido} urgentes={urgentes}
+                novedades={novedades} onVisto={quitarNovedad}
                 onIncidencia={(i) => elegirPunto({ lat: i.lat, lng: i.lon, incidencia: i })}
-                onDespacho={(d) => setEncuadre([[d.lat, d.lng]])}
+                onDespacho={(d) => setEncuadre([[d.lat, d.lng]])} onReasignar={reasignar}
               />
 
               <div className="cdp-list-head"><span>Despachos de las últimas 24 h ({gruposDespacho.length} {gruposDespacho.length === 1 ? 'emergencia' : 'emergencias'})</span></div>
@@ -909,7 +1273,7 @@ const CentroDespacho = () => {
                         despachada {fmtHora(d0.assigned_at)} por {d0.assigned_by ?? 'sin usuario'}{d0.reference ? `. Ref.: ${d0.reference}` : ''}
                       </small>
                     </div>
-                    {unidades.map((d) => <Unidad key={d.id} d={d} ahora={ahora} sonido={sonido} puede={puede} cierre={cierre} setCierre={setCierre}
+                    {unidades.map((d) => <Unidad key={d.id} d={d} ahora={ahora} sonido={sonido} puede={puede} cierre={cierre} setCierre={setCierre} reciente={recientes.has(d.id)}
                       confirmarCierre={confirmarCierre} ocupado={ocupado} onLlegada={() => accionDespacho(api.marcarLlegada, d.id)} />)}
                     {bitacoraGrupo === id && (
                       <BitacoraLista cargando={!bitacora} rows={(bitacora?.rows ?? []).filter((r) => (d0.incident_code
@@ -1057,6 +1421,9 @@ const CentroDespacho = () => {
           )}
         </div>
       </aside>
+      )}
+      </div>
+      {verInforme && <InformeTurno fecha={fecha} turno={turno} onCerrar={() => setVerInforme(false)} avisar={avisar} />}
     </div>
   );
 };
@@ -1079,7 +1446,7 @@ const FilaRecurso = ({ r, icono, sub, puede, ocupado, ocupadoKey, onAsignar, des
   <div className={`cdp-fila${r.ocupada && !enviada ? ' ocupada' : ''}${destacado ? ' destacado' : ''}${enviada ? ' enviada' : ''}`}>
     {icono}
     <div className="cdp-fila-txt">
-      <b>{r.codigo}</b>
+      <b>{r.codigo}</b>{r.ruta && <EtiquetaRuta ruta={r.ruta} />}
       <small className="cdp-fila-razon">{enviada ? 'Ya va a esta emergencia' : r.ocupada ? `Ya atiende otro despacho${r.gps_viejo ? ', posición vieja' : ''}` : sub}</small>
     </div>
     <div className="cdp-fila-eta">
@@ -1096,21 +1463,82 @@ const FilaRecurso = ({ r, icono, sub, puede, ocupado, ocupadoKey, onAsignar, des
   </div>
 );
 
+/** "Ruta inteligente 2/6" o "Ruta manual 1/4": la móvil está haciendo una ruta de patrullaje en este turno. */
+export const EtiquetaRuta = ({ ruta }) => (
+  <span className={`cdp-ruta-tag ${ruta.tipo === 'MANUAL' ? 'manual' : 'inteligente'}`}
+    title={`${ruta.titulo ?? 'Ruta del turno'}: ${ruta.hechas} de ${ruta.paradas} paradas hechas`}>
+    <PiPath size={11} /> {ruta.tipo === 'MANUAL' ? 'Ruta manual' : 'Ruta inteligente'} {ruta.hechas}/{ruta.paradas}
+  </span>
+);
+
+/** Lista de móviles en línea, por jurisdicción, para elegir cuáles harán ruta inteligente. */
+const ElegirMovilesRuta = ({ moviles, elegidas, setElegidas }) => {
+  const porJur = useMemo(() => {
+    const m = new Map();
+    for (const x of moviles) {
+      const j = x.jurisdiccion?.nombre ?? 'Sin jurisdicción';
+      m.set(j, [...(m.get(j) ?? []), x]);
+    }
+    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [moviles]);
+  const alternar = (issis, marcar) => setElegidas((s) => {
+    const n = new Set(s);
+    issis.forEach((i) => (marcar ? n.add(i) : n.delete(i)));
+    return n;
+  });
+  if (!moviles.length) return <p className="cdp-muted">No hay móviles con GPS en línea para darles ruta.</p>;
+  const elegibles = moviles.filter((m) => m.ruta?.tipo !== 'MANUAL');
+  return (
+    <div className="cdp-elegir-ruta">
+      <div className="cdp-row">
+        <b>{elegidas.size} de {moviles.length} móviles elegidas</b>
+        <button className="cdp-link" onClick={() => alternar(elegibles.map((m) => m.issi), true)}>Todas</button>
+        <button className="cdp-link" onClick={() => setElegidas(new Set())}>Ninguna</button>
+      </div>
+      {porJur.map(([jur, ms]) => (
+        <div key={jur} className="cdp-elegir-jur">
+          <label className="cdp-elegir-jur-head">
+            <input type="checkbox" checked={ms.every((m) => elegidas.has(m.issi) || m.ruta?.tipo === 'MANUAL')}
+              onChange={(e) => alternar(ms.filter((m) => m.ruta?.tipo !== 'MANUAL').map((m) => m.issi), e.target.checked)} />
+            {jur}
+          </label>
+          <div className="cdp-elegir-moviles">
+            {ms.map((m) => {
+              const manual = m.ruta?.tipo === 'MANUAL';
+              return (
+                <label key={m.issi} className={`cdp-elegir-movil${elegidas.has(m.issi) ? ' sel' : ''}${manual ? ' bloqueada' : ''}`}
+                  title={manual ? 'Tiene ruta manual (orden): la conserva' : m.despacho_abierto ? 'Está en un despacho: hará la ruta al terminarlo' : ''}>
+                  <input type="checkbox" disabled={manual} checked={elegidas.has(m.issi)} onChange={(e) => alternar([m.issi], e.target.checked)} />
+                  <span>{m.codigo}</span>
+                  {m.ruta && <EtiquetaRuta ruta={m.ruta} />}
+                  {m.despacho_abierto && <small className="cdp-muted">en despacho</small>}
+                  {m.app && <small className="cdp-muted">app</small>}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
 const ChipPrioridad = ({ p }) => {
   const v = PRIORIDAD[p];
   return v ? <span className="cdp-chip" style={{ '--c': v.color }}>{v.label}</span> : null;
 };
 
 // Una unidad dentro de un grupo de despacho: estado, cronómetros por tramo, acciones y cierre con motivo.
-const Unidad = ({ d, ahora, sonido, puede, cierre, setCierre, confirmarCierre, ocupado, onLlegada }) => {
-  const st = ESTADO_DESPACHO[d.status];
+const Unidad = ({ d, ahora, sonido, puede, cierre, setCierre, confirmarCierre, ocupado, onLlegada, reciente }) => {
+  const st = estadoDespacho(d);
+  const porApp = d.closed_source === 'APP';
   const activo = d.status === 'ASIGNADO' || d.status === 'EN_LUGAR';
   const enCamino = d.status === 'ASIGNADO' ? segDesde(d.assigned_at, ahora) : d.tramos?.despacho_a_llegada_s ?? d.respuesta_s;
   const enLugar = d.status === 'EN_LUGAR' ? segDesde(d.arrived_at, ahora) : d.tramos?.llegada_a_cierre_s;
   const atrasado = d.status === 'ASIGNADO' && enCamino > limiteAtraso(d, sonido);
   const abriendoCierre = cierre?.id === d.id;
   return (
-    <div className="cdp-unidad">
+    <div className={`cdp-unidad${reciente ? ' reciente' : ''}`}>
       <div className="cdp-unidad-head">
         <span className="cdp-desp-ico">
           {d.resource_type === 'MOVIL' ? <IconoVehiculo subtipo="AUTOMOVIL" size={14} /> : <IconoAPie tipo={d.resource_type} size={14} />}
@@ -1126,17 +1554,30 @@ const Unidad = ({ d, ahora, sonido, puede, cierre, setCierre, confirmarCierre, o
       </div>
       <div className="cdp-tramos">
         {(d.tramos?.recepcion_a_despacho_s ?? null) !== null && <span>Recepción a despacho <b>{fmtCrono(d.tramos.recepcion_a_despacho_s)}</b></span>}
-        {d.en_route_at && <span className="ok-txt" title="La unidad lo confirmó desde la app de la móvil">Confirmó en camino <b>{fmtCrono(segDesde(d.assigned_at, new Date(d.en_route_at).getTime()))}</b></span>}
-        <span className={d.arrived_at ? 'ok-txt' : ''}>Despacho a llegada <b>{d.arrived_at ? fmtCrono(enCamino) : d.status === 'ASIGNADO' ? 'en curso' : '-'}</b></span>
+        {d.en_route_at && <span className="ok-txt" title="La unidad lo aceptó desde la app de la móvil">Aceptó y va en camino <b>{fmtCrono(segDesde(d.assigned_at, new Date(d.accepted_at ?? d.en_route_at).getTime()))}</b></span>}
+        {d.status === 'ASIGNADO' && !d.en_route_at && d.movil_actual?.con_app && !d.no_response_at && (
+          <span className="cdp-muted" title="La unidad tiene 15 s para aceptar en la app">
+            <PiTimer size={12} /> Esperando que acepte {Math.max(0, 15 - segDesde(d.assigned_at, ahora)) > 0 ? `(${Math.max(0, 15 - segDesde(d.assigned_at, ahora))} s)` : ''}
+          </span>
+        )}
+        {d.status === 'ASIGNADO' && !d.en_route_at && d.no_response_at && <span className="peligro-txt"><PiTimer size={12} /> No respondió en 15 s: llámalo o reasigna</span>}
+        {d.result === 'RECHAZADO' && <span className="peligro-txt"><PiProhibit size={12} /> No pudo atender: {MOTIVO_RECHAZO[d.reject_reason] ?? d.reject_reason}{d.reject_note ? ` (${d.reject_note})` : ''}</span>}
+        <span className={d.arrived_at ? 'ok-txt' : ''}>Despacho a llegada <b>{d.arrived_at ? fmtCrono(enCamino) : d.status === 'ASIGNADO' ? 'en curso' : '-'}</b>
+          {d.arrived_at && d.arrival_source && <small> ({ORIGEN_LLEGADA[d.arrival_source]})</small>}</span>
         {(d.arrived_at || d.status === 'EN_LUGAR') && <span>En el lugar <b>{fmtCrono(enLugar)}</b></span>}
         {d.status === 'ASIGNADO' && d.ruta && <span>Le faltan <b>{fmtMin(d.ruta.duration_s)}</b> ({fmtKm(d.ruta.distance_m)} por calles)</span>}
         {d.status === 'ASIGNADO' && !d.ruta && (d.distancia_actual_m ?? null) !== null && <span>Está a <b>{fmtKm(d.distancia_actual_m)}</b></span>}
       </div>
       {!activo && (
-        <div className="cdp-resultado">
-          {st.label} {fmtHora(d.closed_at)}{d.result ? `: ${textoResultado(d.result)}` : ''}{d.notes ? `. ${d.notes}` : ''}
+        <div className={`cdp-resultado${porApp ? ' por-app' : ''}`}>
+          {porApp && <PiCheckCircle size={14} />}
+          <span>
+            {porApp ? `La unidad cerró desde la app a las ${fmtHora(d.closed_at)}` : `${st.label} ${fmtHora(d.closed_at)}${d.closed_by ? ` por ${d.closed_by}` : ''}`}
+            {d.result ? `: ${textoResultado(d.result)}` : ''}{d.notes ? `. ${d.notes}` : ''}
+          </span>
         </div>
       )}
+      {d.fotos > 0 && <FotosDespacho id={d.id} cantidad={d.fotos} titulo={`${d.unit_code} · ${d.incident_type || 'Despacho'}`} />}
       {activo && !abriendoCierre && (
         <div className="cdp-row">
           <a className="cdp-btn mini" href={d.enlaces.waze} target="_blank" rel="noreferrer"><PiNavigationArrow size={13} /> Waze</a>
@@ -1167,8 +1608,9 @@ const Unidad = ({ d, ahora, sonido, puede, cierre, setCierre, confirmarCierre, o
 
 // Avisos que no desaparecen: incidencias urgentes sin despachar y despachos que pasaron el límite sin llegar.
 // El sonido (y el límite en minutos) se configura aquí y se recuerda por operador.
-const PanelAvisos = ({ urgentes, atrasados, ahora, sonido, cambiarSonido, onIncidencia, onDespacho }) => {
-  const n = urgentes.length + atrasados.length;
+const ICONO_NOVEDAD = { encamino: PiNavigationArrow, llegada: PiMapPin, cierre: PiCheckCircle, sinrespuesta: PiTimer, rechazo: PiProhibit };
+const PanelAvisos = ({ urgentes, atrasados, ahora, sonido, cambiarSonido, onIncidencia, onDespacho, novedades = [], onVisto, onReasignar }) => {
+  const n = urgentes.length + atrasados.length + novedades.length;
   return (
     <div className={`cdp-avisos${n ? ' con-avisos' : ''}`}>
       <div className="cdp-avisos-head">
@@ -1183,6 +1625,20 @@ const PanelAvisos = ({ urgentes, atrasados, ahora, sonido, cambiarSonido, onInci
           {sonido.activo ? <PiSpeakerHigh size={15} /> : <PiSpeakerSlash size={15} />}
         </button>
       </div>
+      {novedades.map((nv) => {
+        const Icono = ICONO_NOVEDAD[nv.tipo];
+        return (
+          <div key={nv.key} className={`cdp-aviso-item novedad ${nv.tipo}`}>
+            <Icono size={15} />
+            <button className="cdp-aviso-cuerpo" onClick={() => onDespacho(nv)}>
+              {nv.texto}
+              <small>{nv.sub} Hace {fmtCrono(segDesde(nv.at, ahora))}.</small>
+            </button>
+            {(nv.tipo === 'rechazo' || nv.tipo === 'sinrespuesta') && onReasignar && <button className="cdp-btn mini primario" onClick={() => onReasignar(nv)} title="Enviar otra unidad a esta emergencia">Reasignar</button>}
+            <button className="cdp-btn mini" onClick={() => onVisto(nv.key)} title="Quitar este aviso">{nv.tipo === 'cierre' || nv.tipo === 'rechazo' ? 'Visto' : 'Ok'}</button>
+          </div>
+        );
+      })}
       {urgentes.slice(0, MAX_AVISOS_URGENTES).map((i) => (
         <button key={`u-${i.id}`} className="cdp-aviso-item alta" onClick={() => onIncidencia(i)}>
           <PiSiren size={15} />
@@ -1202,7 +1658,7 @@ const PanelAvisos = ({ urgentes, atrasados, ahora, sonido, cambiarSonido, onInci
         </button>
       ))}
       {urgentes.length > MAX_AVISOS_URGENTES && <div className="cdp-avisos-vacio">Y {urgentes.length - MAX_AVISOS_URGENTES} urgentes más en la lista de incidencias.</div>}
-      {!n && <div className="cdp-avisos-vacio">Sin avisos: no hay urgentes de los últimos {URGENTE_MIN} min sin despachar ni unidades atrasadas.</div>}
+      {!n && <div className="cdp-avisos-vacio">Sin avisos: no hay urgentes de los últimos {URGENTE_MIN} min sin despachar, unidades atrasadas ni novedades de las unidades.</div>}
     </div>
   );
 };
@@ -1235,22 +1691,14 @@ const Cargando = () => (
   </div>
 );
 
-const CAPAS_MAPA = [
-  ['jurisdicciones', 'Jurisdicciones'], ['moviles', 'Móviles'], ['offline', 'Sin reporte'],
-  ['zonas', 'Zonas de riesgo'], ['rutas', 'Rutas'], ['incidencias', 'Incidencias'],
-];
 const leerLeyenda = () => { try { return localStorage.getItem('cdp.leyenda') === '1'; } catch { return false; } };
 
-// Barra inferior del mapa: capas y leyenda (colapsable). La leyenda explica al personal la regla
+// Leyenda del mapa (se abre con el botón "Leyenda" de la barra de capas). Explica la regla
 // forma = qué es, color = estado.
-const BarraMapa = ({ capas, setCapas }) => {
-  const [verLeyenda, setVerLeyenda] = useState(leerLeyenda);
-  const alternar = () => {
-    setVerLeyenda((v) => { try { localStorage.setItem('cdp.leyenda', v ? '0' : '1'); } catch { /* sin almacenamiento */ } return !v; });
-  };
+const BarraMapa = () => {
   return (
     <div className="cdp-barra">
-      {verLeyenda && (
+      {(
         <div className="cdp-leyenda" role="region" aria-label="Leyenda del mapa">
           <div className="cdp-leyenda-col">
             <b>Qué es</b>
@@ -1273,17 +1721,6 @@ const BarraMapa = ({ capas, setCapas }) => {
           </div>
         </div>
       )}
-      <div className="cdp-capas">
-        <PiStack size={15} />
-        {CAPAS_MAPA.map(([k, l]) => (
-          <label key={k}>
-            <input type="checkbox" checked={capas[k]} onChange={(e) => setCapas((c) => ({ ...c, [k]: e.target.checked }))} /> {l}
-          </label>
-        ))}
-        <button className={`cdp-leyenda-btn${verLeyenda ? ' activo' : ''}`} onClick={alternar} aria-expanded={verLeyenda}>
-          <PiEye size={14} /> Leyenda
-        </button>
-      </div>
     </div>
   );
 };
@@ -1306,7 +1743,7 @@ const Resumen = ({ estado, enLinea, metricas, planes, zonas, cobertura, turno, o
         <Kpi valor={m ? `${enLinea} de ${m.total}` : '-'} label="Móviles con GPS" sub={m ? `${m.sin_reporte_mas_de_un_dia} radios sin reportar hace más de 1 día` : null} tono={m && enLinea / m.total < 0.5 ? 'alerta' : ''} />
         <Kpi valor={m ? m.a_pie.radios.en_linea : '-'} label="Serenos a pie con radio" sub={m ? `de ${m.a_pie.radios.total} radios portátiles` : null} />
         <Kpi valor={m ? m.a_pie.bodycams.en_linea : '-'} label="Bodycams en línea" sub={m ? `de ${m.a_pie.bodycams.total} activas` : null} />
-        <Kpi valor={zonas.length} label="Zonas de riesgo en el mapa" sub={motor ? `Modelo con datos al ${motor.ultima_fecha}` : 'Motor predictivo sin conexión'} tono={motor ? '' : 'alerta'} />
+        <Kpi valor={zonas.length} label="Zonas de riesgo delictivo" sub={motor ? `Modelo con datos al ${motor.ultima_fecha}` : 'Motor predictivo sin conexión'} tono={motor ? '' : 'alerta'} />
       </div>
 
       {sinMovil.length > 0 && (

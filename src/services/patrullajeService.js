@@ -52,6 +52,7 @@ export const obtenerRecorridoRango = (tipo, id, desde, hasta) =>
 
 // ─── Supervisión y reportes (fase 4) ────────────────────────────────────────
 export const obtenerCobertura = (fecha, turno) => req(`patrullaje/cobertura?${qs({ fecha, turno })}`);
+export const obtenerAprendizajeIA = (dias = 30) => req(`despacho/aprendizaje-ia?dias=${dias}`);
 export const obtenerIndicadores = (fecha, turno) => req(`despacho/indicadores?${qs({ fecha, turno })}`);
 export const obtenerBitacora = (horas = 24, incidencia) => req(`despacho/bitacora?${qs({ horas, incidencia })}`);
 
@@ -83,6 +84,13 @@ export const obtenerIncidencias = (horas = 6) => req(`despacho/incidencias?horas
 export const sugerirMoviles = (lat, lng) => req(`despacho/sugerir?${qs({ lat, lng })}`);
 export const asignarMovil = (body) => req('despacho/asignar', { method: 'POST', body });
 export const obtenerDespachos = (horas = 24) => req(`despacho?horas=${horas}`);
+// Fotos que la unidad tomó desde la app de la móvil (la imagen se pide con sesión, no hay URL pública)
+export const obtenerFotosDespacho = (id) => req(`despacho/${id}/fotos`);
+export const obtenerImagenFoto = async (fotoId) => {
+  const res = await fetch(`${API_URL}despacho/fotos/${fotoId}`, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
+  if (!res.ok) throw new Error(res.status === 404 ? 'La foto ya no está en el servidor' : `Error ${res.status}`);
+  return res.blob();
+};
 export const obtenerMetricasDespacho = (horas = 168) => req(`despacho/metricas?horas=${horas}`);
 export const marcarLlegada = (id) => req(`despacho/${id}/llegada`, { method: 'PATCH' });
 // body: { resultado, notas } (resultado: ATENDIDO, FALSA_ALARMA, DERIVADO_PNP, ...)
@@ -91,3 +99,22 @@ export const cancelarDespacho = (id, body = {}) => req(`despacho/${id}/cancelar`
 // Prioridad y nombre corto por tipo de incidencia
 export const obtenerTiposIncidencia = () => req('despacho/tipos');
 export const guardarTipoIncidencia = (body) => req('despacho/tipos', { method: 'PUT', body });
+
+// ─── Propuesta: ficha del móvil, motor de rutas, bloqueos, mensajes ─────────
+export const obtenerFichaMovil = (issi, fecha) => req(`patrullaje/moviles/${encodeURIComponent(issi)}/ficha?${qs({ fecha })}`);
+export const guardarVehiculo = (issi, body) => req(`patrullaje/moviles/${encodeURIComponent(issi)}/vehiculo`, { method: 'PUT', body });
+export const enviarMensajeMovil = (issi, texto) => req(`patrullaje/moviles/${encodeURIComponent(issi)}/mensajes`, { method: 'POST', body: { texto } });
+export const obtenerMensajes = (issi, horas = 12) => req(`patrullaje/mensajes?${qs({ issi, horas })}`);
+export const obtenerConfigRutas = () => req('patrullaje/config');
+export const guardarConfigRutas = (body) => req('patrullaje/config', { method: 'PUT', body });
+export const recalcularRuta = (id) => req(`patrullaje/planes/${id}/recalcular`, { method: 'POST' });
+export const fijarRuta = (id, fijar) => req(`patrullaje/planes/${id}/fijar`, { method: 'PATCH', body: { fijar } });
+export const agregarParadaRuta = (id, body) => req(`patrullaje/planes/${id}/paradas`, { method: 'POST', body });
+export const quitarParadaRuta = (stopId) => req(`patrullaje/paradas/${stopId}`, { method: 'DELETE' });
+export const enviarRutaApp = (id) => req(`patrullaje/planes/${id}/enviar`, { method: 'POST' });
+export const obtenerBloqueos = () => req('patrullaje/bloqueos');
+export const bloquearCalle = (body) => req('patrullaje/bloqueos', { method: 'POST', body });
+export const quitarBloqueo = (id) => req(`patrullaje/bloqueos/${id}`, { method: 'DELETE' });
+export const crearAlertaCamara = (body) => req('patrullaje/alertas-camara', { method: 'POST', body });
+export const obtenerFichaMovilLigera = (issi) => req(`patrullaje/moviles/${encodeURIComponent(issi)}/ficha?ligera=1`);
+export const obtenerCalorIncidencias = (horas = 72, turno = '') => req(`despacho/calor-incidencias?horas=${horas}${turno ? `&turno=${turno}` : ''}`);
