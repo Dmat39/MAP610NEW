@@ -333,3 +333,8 @@ button.rgps-stat-chip:hover { border-color: var(--theme-text-4); background: var
   button.rgps-stat-chip          { background: var(--theme-surface-2); border-color: var(--theme-border); color: var(--theme-text-2); }
   button.rgps-stat-chip:hover    { background: var(--theme-surface); border-color: var(--theme-border); }
 }
+
+/* Móviles sin radio: botón de borrar */
+.btn-icon-municipales.btn-delete { color: #dc2626; }
+.btn-icon-municipales.btn-delete:hover:not(:disabled) { background: #fef2f2; }
+.btn-icon-municipales.btn-delete:disabled { opacity: .35; cursor: not-allowed; }

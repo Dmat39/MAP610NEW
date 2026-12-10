@@ -8,11 +8,12 @@ import './GestionCamarasMunicipales.css';
 import './GestionRadiosGPS.css';
 import {
   Radio, MapPin, Route, BarChart2, RefreshCw, Download,
-  X, Eye, EyeOff, Trash2, Plus, Check, Save, Filter, Pencil, Truck,
+  X, Eye, EyeOff, Trash2, Plus, Check, Save, Filter, Pencil, Truck, Smartphone,
 } from 'lucide-react';
 import { obtenerRadios, obtenerHistoricoRadio, obtenerKmDias, buscarInfoRadio, actualizarRadio, asignarRadioMovil, quitarAsignacionRadio } from '../../services/radiosService';
 import { obtenerZonas, crearZona, actualizarZona, eliminarZona } from '../../services/zonaService';
 import SearchInput from '../Table/SearchInput';
+import MovilesSinRadio from './MovilesSinRadio';
 import TablePagination from '../Table/TablePagination';
 
 /* ─── helpers ────────────────────────────────────────────────────── */
@@ -604,6 +605,7 @@ const TablaKm = ({ datos, buscado, loading }) => {
    ════════════════════════════════════════════════════════════════════ */
 const TABS = [
   { key:'radios',      label:'Radios',      icon:Radio },
+  { key:'sinradio',    label:'Móviles sin radio', icon:Smartphone },
   { key:'zonas',       label:'Zonas GPS',   icon:MapPin },
   { key:'historial',   label:'Historial',   icon:Route },
   { key:'kilometraje', label:'Kilometraje', icon:BarChart2 },
@@ -957,13 +959,17 @@ const GestionRadiosGPS = () => {
         </div>
       )}
 
-      {/* Toolbar, fuera del card y encima de la tabla */}
-      {renderToolbar()}
+      {tab === 'sinradio' ? <MovilesSinRadio /> : (
+        <>
+          {/* Toolbar, fuera del card y encima de la tabla */}
+          {renderToolbar()}
 
-      {/* Card de tabla — empieza directo con el header índigo */}
-      <div className="municipales-content rgps-content">
-        {renderTabla()}
-      </div>
+          {/* Card de tabla — empieza directo con el header índigo */}
+          <div className="municipales-content rgps-content">
+            {renderTabla()}
+          </div>
+        </>
+      )}
 
       {/* Modal editar radio */}
       {showModalRadio && (

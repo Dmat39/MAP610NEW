@@ -111,6 +111,18 @@ export const asignarRadioMovil = async (issi, { codigo, tipo, placa, notas }) =>
   return r;
 };
 
+/** Todas las asignaciones locales; las de móviles sin radio vienen con sin_radio, en_uso_por y ultimo_gps_app. */
+export const listarAsignacionesRadio = async () => {
+  const token = localStorage.getItem('token');
+  const res = await fetch(`${API_URL}gps-radio/asignaciones`, { headers: { Authorization: `Bearer ${token}` } });
+  const r = await leer(res, 'No se pudo cargar las móviles sin radio');
+  return Array.isArray(r) ? r : [];
+};
+
+/** Id interno de una móvil sin radio a partir de su código: "ORION 91" -> "APP-ORION-91" (igual que la app). */
+export const idMovilSinRadio = (codigo) =>
+  ('APP-' + String(codigo).trim().toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '')).slice(0, 40);
+
 export const quitarAsignacionRadio = async (issi) => {
   const token = localStorage.getItem('token');
   const res = await fetch(`${API_URL}gps-radio/${encodeURIComponent(issi)}/asignacion`, {
