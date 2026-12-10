@@ -32,10 +32,31 @@ export const textoWhatsApp = (d) => {
 
 // Colores de estado: los mismos de mapa/simbolos (naranja en camino, verde en el lugar)
 export const ESTADO_DESPACHO = {
-  ASIGNADO: { label: 'En camino', color: '#f97316' },
+  ASIGNADO: { label: 'Despachado', color: '#a855f7' },
   EN_LUGAR: { label: 'En el lugar', color: '#15803d' },
   CERRADO: { label: 'Cerrado', color: '#64748b' },
   CANCELADO: { label: 'Cancelado', color: '#94a3b8' },
+};
+
+/**
+ * Estado que ve el operador: "Despachado" hasta que la unidad confirma desde la app que va,
+ * luego "En camino"; la llegada dice cómo se registró y el cierre quién lo hizo.
+ */
+export const estadoDespacho = (d) => {
+  if (d.status === 'ASIGNADO') {
+    if (d.en_route_at || d.accepted_at) return { label: 'En camino', color: '#f97316' };
+    if (d.no_response_at) return { label: 'Sin respuesta', color: '#dc2626' };
+    return ESTADO_DESPACHO.ASIGNADO;
+  }
+  if (d.result === 'RECHAZADO') return { label: 'No pudo atender', color: '#dc2626' };
+  if (d.status === 'CERRADO' && d.closed_source === 'APP') return { label: 'Cerrado por la unidad', color: '#0891b2' };
+  return ESTADO_DESPACHO[d.status] ?? { label: d.status, color: '#64748b' };
+};
+
+export const ORIGEN_LLEGADA = {
+  GPS: 'automática por GPS',
+  APP: 'la marcó la unidad en la app',
+  CENTRAL: 'la marcó la central',
 };
 
 // Prioridad por tipo de incidencia (la define el backend; aquí solo cómo se muestra).
@@ -71,8 +92,9 @@ export const RESULTADOS_CANCELACION = [
   ['DERIVADO_PNP', 'Lo atiende la PNP'],
   ['OTRO', 'Otro'],
 ];
+export const RESULTADO_RECHAZO = [['RECHAZADO', 'La unidad no pudo atender']];
 export const textoResultado = (r) =>
-  [...RESULTADOS_CIERRE, ...RESULTADOS_CANCELACION].find(([k]) => k === r)?.[1] ?? r ?? '';
+  [...RESULTADOS_CIERRE, ...RESULTADOS_CANCELACION, ...RESULTADO_RECHAZO].find(([k]) => k === r)?.[1] ?? r ?? '';
 
 // Cronómetro: 0:45, 12:03, 1:05:10
 export const fmtCrono = (s) => {

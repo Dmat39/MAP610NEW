@@ -42,7 +42,10 @@ const tono = (c, t0, hz, dur, vol = 0.18) => {
   o.stop(t0 + dur);
 };
 
-/** 'alta': dos tonos ascendentes (incidencia urgente nueva). 'atraso': tres toques graves (despacho sin llegada). */
+/**
+ * 'alta': dos tonos ascendentes (incidencia urgente nueva). 'atraso': tres toques graves (despacho sin llegada).
+ * 'unidad': un toque (la unidad confirmó en camino o llegó). 'cierre': dos tonos que bajan (la unidad cerró desde la app).
+ */
 export const sonar = (tipo) => {
   if (!leerConfigSonido().activo) return;
   const c = contexto();
@@ -51,6 +54,13 @@ export const sonar = (tipo) => {
   if (tipo === 'alta') {
     tono(c, t, 880, 0.14);
     tono(c, t + 0.17, 1320, 0.22);
+  } else if (tipo === 'unidad') {
+    // La unidad avanzó (en camino, llegó): un toque corto
+    tono(c, t, 1046, 0.12, 0.12);
+  } else if (tipo === 'cierre') {
+    // La unidad cerró desde la app: dos tonos que bajan
+    tono(c, t, 988, 0.14, 0.16);
+    tono(c, t + 0.17, 659, 0.24, 0.16);
   } else {
     tono(c, t, 440, 0.11, 0.16);
     tono(c, t + 0.16, 440, 0.11, 0.16);

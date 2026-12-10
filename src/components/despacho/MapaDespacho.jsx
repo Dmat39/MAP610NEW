@@ -6,7 +6,7 @@ import L from 'leaflet';
 import { CENTRO_SJL, fmtKm, fmtMin } from './util';
 import { COLOR, COLOR_RIESGO, OPACIDAD_RIESGO, MINUTOS_GPS_VIEJO, estadoRecurso } from '../mapa/estados';
 import { pinAPie, pinCamara, pinDespacho, pinEmergencia, pinMovil, pinParada } from '../mapa/pines';
-import CapaCalor from './CapaCalor';
+import CapaCalor, { GRADIENTE_INCIDENCIAS } from './CapaCalor';
 
 const TILE = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'; // en tema oscuro se invierte con CSS (ver index.css)
 const ZOOM_ETIQUETAS = 15; // desde este zoom se muestra el indicativo junto a cada móvil
@@ -58,6 +58,8 @@ const MapaDespacho = ({
   unidadSel, unidadSelObj, onSelectUnidad, recorrido, puntoBusqueda,
   // Fase 4: reproducción de recorrido y mapa de calor de cobertura del turno
   reproduccion, calor,
+  // Propuesta: mapa de calor de incidencias recientes ([[lat, lng]])
+  calorIncidencias,
 }) => {
   const [zoom, setZoom] = useState(13);
   const enLinea = useMemo(() => moviles.filter((m) => m.en_linea), [moviles]);
@@ -65,10 +67,12 @@ const MapaDespacho = ({
   const abiertos = useMemo(() => despachos.filter((d) => d.status === 'ASIGNADO' || d.status === 'EN_LUGAR'), [despachos]);
   const despachoPorRecurso = useMemo(() => new Map(abiertos.map((d) => [`${d.resource_type}:${d.unit_issi}`, d])), [abiertos]);
   const hayEmergencia = !!punto;
-  const planActivo = planSeleccionado ?? planResaltado ?? null;
+  // Si la ruta elegida ya no existe (reemplazada o anulada), se muestran todas en vez de ninguna
+  const elegida = planSeleccionado && planes.some((p) => p.id === planSeleccionado) ? planSeleccionado : null;
+  const planActivo = elegida ?? planResaltado ?? null;
   // Paradas: solo de la ruta activa; si no hay ninguna activa y son pocas rutas, de todas.
   const mostrarParadasDe = (p) => (planActivo ? p.id === planActivo : planes.length <= 3 && !hayEmergencia);
-  const planesVisibles = planSeleccionado ? planes.filter((p) => p.id === planSeleccionado) : planes;
+  const planesVisibles = elegida ? planes.filter((p) => p.id === elegida) : planes;
   const etiquetas = zoom >= ZOOM_ETIQUETAS;
 
   return (
@@ -91,8 +95,9 @@ const MapaDespacho = ({
 
       {/* Mapa de calor: dónde patrullaron de verdad las móviles con ruta en el turno */}
       {calor?.moviles?.length > 0 && <CapaCalor puntos={calor.moviles.flatMap((m) => m.puntos)} />}
+      {calorIncidencias?.length > 0 && <CapaCalor puntos={calorIncidencias} gradiente={GRADIENTE_INCIDENCIAS} radio={22} />}
 
-      {/* Zonas de riesgo del turno (rojo; más intenso = más riesgo). Con el mapa de calor, las no cubiertas van punteadas */}
+      {/* Zonas de riesgo DELICTIVO del turno (rojo; más intenso = más riesgo). Con el mapa de calor, las no cubiertas van punteadas */}
       {capas.zonas && zonas.map((z) => {
         const cob = calor?.zonas?.find((c) => c.id === z.id);
         return (
@@ -101,8 +106,11 @@ const MapaDespacho = ({
               color: COLOR_RIESGO[z.nivel] ?? COLOR_RIESGO.bajo, weight: cob ? (cob.cubierta ? 1.2 : 2.5) : 1.2, dashArray: cob && !cob.cubierta ? '4 4' : null,
               fillOpacity: hayEmergencia ? 0.06 : (OPACIDAD_RIESGO[z.nivel] ?? 0.14), opacity: hayEmergencia ? 0.35 : 0.9,
             }}>
-            <Tip titulo={`Zona de riesgo ${z.nivel}`} tono={z.nivel} sticky sep={14}>
+            <Tip titulo={`Riesgo delictivo ${z.nivel}`} tono={z.nivel} sticky sep={14}>
               <div className="cdp-tip-m">{z.jurisdiccion}</div>
+              {z.tipos?.length > 0 && (
+                <div className="cdp-tip-m">Delitos de la zona: {z.tipos.map((t) => `${t.etiqueta} ${Math.round(t.pct)}%`).join(', ')}</div>
+              )}
               {z.mensaje && <div>{z.mensaje}</div>}
               {cob && (cob.cubierta ? <div className="cdp-tip-ok">Patrullada en el turno por {cob.moviles.join(', ')}</div> : <div className="cdp-tip-acc">Sin pasar en el turno</div>)}
             </Tip>
@@ -113,7 +121,7 @@ const MapaDespacho = ({
       {/* Rutas de patrullaje: tenues por defecto; se resalta la seleccionada o la que está bajo el cursor */}
       {capas.rutas && planesVisibles.map((p) => {
         const activa = planActivo === p.id;
-        const tenue = (planActivo && !activa) || (hayEmergencia && !planSeleccionado);
+        const tenue = (planActivo && !activa) || (hayEmergencia && !elegida);
         return (
           <Fragment key={p.id}>
             {Array.isArray(p.route) && p.route.length > 1 && (
@@ -135,9 +143,13 @@ const MapaDespacho = ({
               </Polyline>
             )}
             {mostrarParadasDe(p) && p.stops.map((s) => (
-              <Marker key={s.id} position={[s.lat, s.lng]} icon={pinParada(s.order, !!s.visited_at, false)}>
+              <Marker key={s.id} position={[s.lat, s.lng]} icon={pinParada(s.order, !!(s.visited_at || s.completed_at), false)}>
                 <Tip titulo={`${p.unit_code}, parada ${s.order}`} tono={s.visited_at ? 'en_lugar' : 'ruta'} sep={12}>
-                  <div className="cdp-tip-m">Permanecer {s.dwell_min} min{s.visited_at ? '. Ya visitada' : ''}</div>
+                  <div className="cdp-tip-m">Permanecer {s.dwell_min} min</div>
+                  {s.report_status === 'NOVEDAD' && <div className="cdp-tip-acc">Novedad reportada{s.report_note ? `: ${s.report_note}` : ''}</div>}
+                  {s.report_status === 'DESPEJADO' && <div className="cdp-tip-ok">Área despejada</div>}
+                  {!s.report_status && s.arrived_at && !s.visited_at && <div className="cdp-tip-m">La móvil está en la parada ahora</div>}
+                  {!s.report_status && s.visited_at && <div className="cdp-tip-ok">Visitada</div>}
                   {s.reason && <div>{s.reason}</div>}
                 </Tip>
               </Marker>
@@ -183,8 +195,8 @@ const MapaDespacho = ({
             {d.incident_corto && <div className="cdp-tip-m">{d.incident_corto}{d.priority ? `, prioridad ${d.priority.toLowerCase()}` : ''}</div>}
             <div className="cdp-tip-m">
               {d.status === 'EN_LUGAR'
-                ? 'En el lugar'
-                : d.ruta ? `En camino: ${fmtMin(d.ruta.duration_s)}, ${fmtKm(d.ruta.distance_m)} por calles` : `En camino, a ${fmtKm(d.distancia_actual_m)}`}
+                ? `En el lugar${d.arrival_source === 'GPS' ? ' (llegada automática por GPS)' : ''}`
+                : `${d.en_route_at ? 'En camino' : 'Despachado, sin confirmar'}${d.ruta ? `: ${fmtMin(d.ruta.duration_s)}, ${fmtKm(d.ruta.distance_m)} por calles` : `, a ${fmtKm(d.distancia_actual_m)}`}`}
             </div>
           </Tip>
         </Marker>

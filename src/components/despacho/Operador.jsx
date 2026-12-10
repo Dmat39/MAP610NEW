@@ -209,7 +209,12 @@ export const TableroUnidades = ({ moviles, aPie, despachoPorRecurso, planes, uni
           u, d, plan, estado: estadoUnidad(u, d),
           jurisdiccion: u.jurisdiccion?.nombre ?? '',
           minutos: u.minutos_sin_reporte ?? Infinity,
-          asignacion: d ? `Despacho ${d.incident_code ?? 'punto marcado'}` : plan ? `Ruta ${plan.stops.filter((s) => s.visited_at).length}/${plan.stops.length}` : '',
+          asignacion: [
+            d ? `Despacho ${d.incident_code ?? 'punto marcado'}` : '',
+            u.ruta
+              ? `Ruta ${u.ruta.tipo === 'MANUAL' ? 'manual' : 'inteligente'} ${u.ruta.hechas}/${u.ruta.paradas}${d ? ' (pausada)' : ''}`
+              : plan ? `Ruta ${plan.source === 'MANUAL' ? 'manual' : 'inteligente'} ${plan.stops.filter((s) => s.visited_at).length}/${plan.stops.length}` : '',
+          ].filter(Boolean).join(' · '),
         };
       })
       .filter((f) => (!q || norm(f.u.codigo).includes(q) || norm(f.u.id).includes(q))
@@ -277,7 +282,7 @@ export const TableroUnidades = ({ moviles, aPie, despachoPorRecurso, planes, uni
 
 // ─── Alertas automáticas ──────────────────────────────────────────────────────
 
-export const PanelAlertas = ({ alertas, ahora, puede, onAtender, onVer }) => {
+export const PanelAlertas = ({ alertas, ahora, puede, onAtender, onVer, compacto = false }) => {
   const [verHistorial, setVerHistorial] = useState(false);
   const activas = alertas?.activas ?? [];
   const historial = alertas?.historial ?? [];
@@ -298,10 +303,19 @@ export const PanelAlertas = ({ alertas, ahora, puede, onAtender, onVer }) => {
       </div>
     );
   };
+  if (compacto) {
+    return (
+      <section className="cdp-alertas-compactas">
+        <div className="cdp-list-head"><span>Alertas activas ({activas.length})</span></div>
+        {!activas.length && <p className="cdp-empty">Sin alertas activas.</p>}
+        {activas.slice(0, 30).map((a) => <Item key={a.id} a={a} />)}
+      </section>
+    );
+  }
   return (
     <section>
       <p className="cdp-muted">
-        Se revisan cada minuto y se cierran solas cuando la situación cambia. "Atendida" deja constancia de quién la vio.
+        Las automáticas se revisan cada minuto y se cierran solas; las que manda la unidad (apoyo, reporte, novedad, no puede atender) se cierran al marcarlas atendidas.
       </p>
       <div className="cdp-list-head"><span>Activas ({activas.length})</span></div>
       {!activas.length && <p className="cdp-empty">Sin alertas activas.</p>}
