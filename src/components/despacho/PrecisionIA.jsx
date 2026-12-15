@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as api from '../../services/patrullajeService';
+import { descargarCsvIA, imprimirReporteIA } from './reporteIA';
 
 // Precisión de la IA de delitos: el motor predictivo marca el 10 % del distrito con más riesgo
 // al empezar cada turno, día y semana, y al terminar cuenta cuántos delitos reales cayeron ahí.
@@ -64,6 +65,9 @@ export default function PrecisionIA() {
             {[[7, '7 días'], [30, '30 días'], [90, '3 meses'], [365, '1 año']].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
           </select>
           <button className="cdp-btn" onClick={cargar} disabled={cargando}>{cargando ? '…' : 'Actualizar'}</button>
+          <button className="cdp-btn" disabled={!datos} title="Abre el reporte de estado para imprimir o guardar como PDF"
+            onClick={() => { try { imprimirReporteIA(datos, dias); } catch (e) { setError(e.message); } }}>Reporte PDF</button>
+          <button className="cdp-btn" disabled={!datos} title="Resultados de cada turno, día y semana (abre en Excel)" onClick={() => descargarCsvIA(datos)}>CSV</button>
         </div>
       </div>
 
