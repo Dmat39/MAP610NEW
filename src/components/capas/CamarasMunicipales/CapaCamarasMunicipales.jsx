@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
+import { MAP_VISIBILITY_EVENT } from '../../../services/sessionGuard';
 import { Marker, Popup, LayerGroup, Circle, Polygon } from 'react-leaflet';
 import { useMap } from 'react-leaflet';
 import './CapaCamarasMunicipales.css';
@@ -18,6 +19,8 @@ const COLORES_TIPO = {
   'TIPO I': '#3B82F6',
   'TIPO II': '#22C55E',
   'TIPO III': '#8B5CF6',
+  // Cámara caída oculta en el mapa: solo la ve (en gris) quien puede editar cámaras
+  OCULTA: '#9CA3AF',
 };
 const COLOR_DEFAULT = '#3B82F6';
 
@@ -176,7 +179,7 @@ const CapaCamarasMunicipales = ({
   setCamaraConVision,
   onDeseleccionarCamara,
 }) => {
-  const [camaras, setCamaras] = useState([]);
+  const [todasCamaras, setTodasCamaras] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
   const [seguimientoActivo, setSeguimientoActivo] = useState(false);
@@ -188,7 +191,15 @@ const CapaCamarasMunicipales = ({
   const map = useMap();
   const markersRef = useRef({});
 
-  const { getVisibleFields } = useAuth();
+  const { getVisibleFields, hasModuleOp } = useAuth();
+  // Las cámaras ocultas (caídas) solo se dibujan, en gris, para quien puede editarlas
+  const puedeVerOcultas = hasModuleOp('camaras-municipales', 'edit');
+  // Sin permiso: las ocultas no se dibujan ni entran al seguimiento (los contadores
+  // salen de ControlCamaras y no cambian)
+  const camaras = useMemo(
+    () => (puedeVerOcultas ? todasCamaras : todasCamaras.filter(f => !f.properties.oculta)),
+    [todasCamaras, puedeVerOcultas]
+  );
   const visibleFields = getVisibleFields('camaras-municipales');
   const canSee = (field) => !visibleFields || visibleFields.length === 0 || visibleFields.includes(field);
 
@@ -295,6 +306,8 @@ const CapaCamarasMunicipales = ({
               megafono: camara.megaphone,
               boton: camara.buttom,
               jurisdiccion: jurisdiccion,
+              id: camara.id,
+              oculta: !!camara.map_hidden,
               // Coordenadas para generar el campo de visión
               latitude: camara.latitude,
               longitude: camara.longitude,
@@ -313,7 +326,7 @@ const CapaCamarasMunicipales = ({
         logger.log('📊 Cámaras transformadas (primeras 3):', camarasTransformadas.slice(0, 3));
         logger.log('📍 Total de cámaras a mostrar:', camarasTransformadas.length);
 
-        setCamaras(camarasTransformadas);
+        setTodasCamaras(camarasTransformadas);
         logger.log('🔘 Cámaras con botón de pánico:', camarasTransformadas.filter(f => f.properties.boton).length);
         logger.log('📷 Cámaras LPR (TIPO III):', camarasTransformadas.filter(f => f.properties.tipo === 'TIPO III').length);
         logger.log('📢 Cámaras con megáfono:', camarasTransformadas.filter(f => f.properties.megafono).length);
@@ -333,6 +346,17 @@ const CapaCamarasMunicipales = ({
     };
 
     cargarCamaras();
+  }, []);
+
+  // Cámara ocultada/mostrada por el admin: se actualiza al instante, sin recargar
+  useEffect(() => {
+    const onVisibility = ({ detail }) => {
+      setTodasCamaras(prev => prev.map(f => (
+        f.properties.id === detail.id ? { ...f, properties: { ...f.properties, oculta: detail.map_hidden } } : f
+      )));
+    };
+    window.addEventListener(MAP_VISIBILITY_EVENT, onVisibility);
+    return () => window.removeEventListener(MAP_VISIBILITY_EVENT, onVisibility);
   }, []);
 
   // Efecto para navegar a la cámara seleccionada
@@ -597,7 +621,9 @@ const CapaCamarasMunicipales = ({
           infoDistancia = ` (${distanciaKm}km)`;
         }
 
-        const iconoMarcador = crearIconoCamaraModerno(props.tipo, zoomNivel, esSeleccionada, enSeguimiento);
+        const iconoMarcador = crearIconoCamaraModerno(
+          props.oculta ? 'OCULTA' : props.tipo, zoomNivel, esSeleccionada, enSeguimiento
+        );
 
         // Generar campo de visión si corresponde
         let visionPolygonElement = null;
@@ -656,7 +682,8 @@ const CapaCamarasMunicipales = ({
               key={markerId}
               position={[lat, lng]}
               icon={iconoMarcador}
-              zIndexOffset={esSeleccionada ? 2000 : enSeguimiento ? 1500 : 1000}
+              opacity={props.oculta && !esSeleccionada ? 0.7 : 1}
+              zIndexOffset={esSeleccionada ? 2000 : enSeguimiento ? 1500 : props.oculta ? 500 : 1000}
               ref={ref => {
                 if (ref) {
                   markersRef.current[markerId] = ref;
@@ -720,6 +747,12 @@ const CapaCamarasMunicipales = ({
                     {infoDistancia}
                   </strong>
                   <br />
+                  {props.oculta && (
+                    <>
+                      <span style={{ color: '#6b7280', fontWeight: 600 }}>Oculta en el mapa para los demás usuarios</span>
+                      <br />
+                    </>
+                  )}
                   {canSee('address') && <>Dirección: {props.direccion}<br /></>}
                   Jurisdicción: {props.jurisdiccion}
                   {(!visibleFields || visibleFields.length === 0) && (

@@ -1,9 +1,18 @@
 import { MapContainer, TileLayer, Pane, useMapEvents } from 'react-leaflet';
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useTheme } from './context/ThemeContext';
+import L from 'leaflet';
 
 const TILE_LIGHT = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-const TILE_DARK  = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+const TILE_DARK  = 'https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png?key=cb1_549o_1_4e881ee6d132602e17b240f4';
+const MAP_MAX_ZOOM = 20;
+// Último zoom con tiles reales en el servidor (OSM y CARTO: 19). Más allá, Leaflet
+// amplía esos tiles en lugar de pedir unos que no existen (quedaba el mapa en blanco).
+// Con detectRetina Leaflet pide un nivel más (z+1), así que en pantallas retina el tope es 18.
+const TILE_MAX_NATIVE_ZOOM = 19;
+// detectRetina además le resta 1 al maxZoom de la capa: se compensa para que en
+// pantallas retina (celulares) la capa base siga visible en el zoom máximo del mapa.
+const RETINA_TILES = L.Browser.retina;
 
 const GpsMapEvents = ({ seleccionandoPunto, onPuntoSeleccionado }) => {
   useMapEvents({
@@ -52,6 +61,9 @@ import FiltroGiro from './components/filtros/FiltroGiro';
 import FiltroIncidenciasPNP from './components/filtros/FiltroIncidenciasPNP';
 import CapaBusquedaDirecciones from './components/capas/BusquedaDirecciones/CapaBusquedaDirecciones';
 import CapaUbicadorPunto from './components/capas/UbicadorPuntos/CapaUbicadorPunto';
+import CapaMiUbicacion from './components/capas/MiUbicacion/CapaMiUbicacion';
+import BotonMiUbicacion from './components/capas/MiUbicacion/BotonMiUbicacion';
+import useMiUbicacion from './hooks/useMiUbicacion';
 import ControlBusqueda from './components/Controles/Busqueda_Direcciones/ControlBusqueda';
 import ControlMarcadorCamaras from './components/Controles/Marcador_Camaras/ControlMarcadorCamaras';
 import ControlCamaras from './components/Controles/Busqueda_Camaras/ControlCamaras';
@@ -89,6 +101,7 @@ import GoogleCapaBarras from './components/googlemaps/GoogleCapaBarras';
 import GoogleCapaResiduos from './components/googlemaps/GoogleCapaResiduos';
 import GoogleCapaBusquedaDirecciones from './components/googlemaps/GoogleCapaBusquedaDirecciones';
 import GoogleCapaUbicadorPunto from './components/googlemaps/GoogleCapaUbicadorPuntos/GoogleCapaUbicadorPunto';
+import GoogleCapaMiUbicacion from './components/googlemaps/GoogleCapaMiUbicacion';
 import LeyendaSeguridad from './components/capas/LeyendaSeguridad/LeyendaSeguridad';
 import ClusterIncidencias from './components/capas/ClusterIncidencias/ClusterIncidencias';
 import GoogleClusterIncidencias from './components/googlemaps/GoogleClusterIncidencias';
@@ -127,9 +140,13 @@ const PNP_TIPOS = [
 
 const MapView = () => {
   const { dark } = useTheme();
-  const { user, hasLayerAccess, isAdmin, getVisibleFields } = useAuth();
+  const { user, hasLayerAccess, isAdmin, getVisibleFields, showLocationPin } = useAuth();
   const userRole = user?.role;
   const isViewer = userRole === 'VIEWER';
+
+  // Pin de "mi ubicación" (lo habilita el administrador por usuario)
+  const miUbicacion = useMiUbicacion(showLocationPin);
+  const centrarMiUbicacionRef = useRef(null);
 
   const canSeeCamaras = hasLayerAccess('camaras');
   const canSeeCamarasVecinales = hasLayerAccess('camarasVecinales');
@@ -222,7 +239,8 @@ const MapView = () => {
   const [limpiarSeguimiento, setLimpiarSeguimiento] = useState(null);
   const [camaraConVision, setCamaraConVision] = useState(null); // Track camera with vision field active
   const [recorridoBodycam, setRecorridoBodycam] = useState(null);
-  const [maxVisibleRadios, setMaxVisibleRadios] = useState(50);
+  // Límite de marcadores visibles, compartido por radios y bodycams
+  const [maxVisibleGps, setMaxVisibleGps] = useState(50);
   // Por defecto solo se muestran radios OK y bodycams activas; los demás estados se activan por pestaña.
   const [filtroEstadoRadios, setFiltroEstadoRadios] = useState('OK');
   const [filtroEstadoBodycams, setFiltroEstadoBodycams] = useState(['ACTIVA']);
@@ -245,9 +263,13 @@ const MapView = () => {
 
   // Monitorear cambios de tamaño de ventana para panel
   useEffect(() => {
+    let wasMobile = window.innerWidth <= 768;
     const handleResize = () => {
       const isMobile = window.innerWidth <= 768;
-      // En mobile, panel oculto por defecto; en desktop, visible
+      // Solo al cruzar el breakpoint: en mobile oculto por defecto, en desktop visible.
+      // Así no se reabre el panel que el usuario cerró al redimensionar en PC.
+      if (isMobile === wasMobile) return;
+      wasMobile = isMobile;
       setIsPanelVisible(!isMobile);
     };
     window.addEventListener('resize', handleResize);
@@ -515,6 +537,13 @@ const MapView = () => {
 
   const anyPnpVisible = PNP_TIPOS.some(t => capasVisibles[t.key]);
 
+  // El panel de filtros solo tiene contenido si hay alguna de estas capas activas
+  const hayPanelFiltros =
+    (canSeeCamaras && capasVisibles.camaras) || capasVisibles.bodycams ||
+    capasVisibles.radios || capasVisibles.rutasBodycams;
+  const panelTop = (capasVisibles.busquedaDirecciones ? 450 : 0) + (capasVisibles.rutas ? 280 : 0) + 10;
+  const isMobileView = typeof window !== 'undefined' && window.innerWidth <= 768;
+
   const mapCenter = [-11.9699, -76.998];
   const mapZoom = 13.1;
   const mapStyle = { height: '100vh', width: '100%', position: 'relative', zIndex: 1 };
@@ -558,11 +587,14 @@ const MapView = () => {
             onToggle={handleToggle}
           />
       <ControlRadiosFlotante
-        visible={capasVisibles.radios}
-        maxVisible={maxVisibleRadios}
-        onMaxVisibleChange={setMaxVisibleRadios}
-        filtroEstado={filtroEstadoRadios}
-        onFiltroEstadoChange={setFiltroEstadoRadios}
+        radiosVisible={capasVisibles.radios}
+        bodycamsVisible={capasVisibles.bodycams}
+        maxVisible={maxVisibleGps}
+        onMaxVisibleChange={setMaxVisibleGps}
+        filtroEstadoRadios={filtroEstadoRadios}
+        onFiltroEstadoRadiosChange={setFiltroEstadoRadios}
+        filtroEstadoBodycams={filtroEstadoBodycams}
+        onFiltroEstadoBodycamsChange={setFiltroEstadoBodycams}
       />
       <ControlBusqueda
         visible={capasVisibles.busquedaDirecciones}
@@ -578,14 +610,15 @@ const MapView = () => {
         topPosition={capasVisibles.busquedaDirecciones ? 450 : 10}
       />
 
-      {/* Botón abajo para mostrar filtros (mobile) */}
-      {typeof window !== 'undefined' && window.innerWidth <= 768 && !isPanelVisible && (
+      {/* Botón para volver a mostrar filtros (abajo en mobile, arriba en PC donde estaba el panel) */}
+      {hayPanelFiltros && !isPanelVisible && (
         <button
-          onClick={() => setIsPanelVisible(!isPanelVisible)}
+          onClick={() => setIsPanelVisible(true)}
           className="panel-toggle-btn-mobile"
+          style={isMobileView ? undefined : { top: panelTop, bottom: 'auto' }}
           title="Mostrar filtros"
         >
-          ▲
+          {isMobileView ? '▲' : '▶'}
         </button>
       )}
 
@@ -593,7 +626,7 @@ const MapView = () => {
       {isPanelVisible && (
         <PanelFiltrosSeguridad
           mapType={mapType}
-          top={(capasVisibles.busquedaDirecciones ? 450 : 0) + (capasVisibles.rutas ? 280 : 0) + 10}
+          top={panelTop}
           jurisdicciones={JURISDICCIONES_DISPONIBLES}
           jurisdiccionesSeleccionadas={jurisdiccionesSeleccionadas}
           onJurisdiccionesChange={setJurisdiccionesSeleccionadas}
@@ -740,15 +773,17 @@ const MapView = () => {
           zoom={mapZoom}
           style={mapStyle}
           minZoom={5}
-          maxZoom={20}
+          maxZoom={MAP_MAX_ZOOM}
         >
           <TileLayer
+            key={dark ? 'tiles-dark' : 'tiles-light'}
             url={dark ? TILE_DARK : TILE_LIGHT}
-            maxZoom={20}
+            maxZoom={!dark && RETINA_TILES ? MAP_MAX_ZOOM + 1 : MAP_MAX_ZOOM}
             attribution={dark
               ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>'
               : '&copy; OpenStreetMap'
             }
+            maxNativeZoom={!dark && RETINA_TILES ? TILE_MAX_NATIVE_ZOOM - 1 : TILE_MAX_NATIVE_ZOOM}
             updateWhenZooming={false}
             keepBuffer={4}
             detectRetina={!dark}
@@ -786,9 +821,9 @@ const MapView = () => {
           {canSeeCamarasVecinales && (
             <CapaCamarasVecinales visible={capasVisibles.camarasVecinales} filtroJurisdicciones={jurisdiccionesSeleccionadas} jurisdiccionesGeoJSON={jurisdiccionesGeoJSON} />
           )}
-          <CapaBodycams visible={capasVisibles.bodycams} bodycamSeleccionada={bodycamSeleccionada} filtroEstado={filtroEstadoBodycams} filtroJurisdicciones={jurisdiccionesSeleccionadas} jurisdiccionesGeoJSON={jurisdiccionesGeoJSON} />
+          <CapaBodycams visible={capasVisibles.bodycams} bodycamSeleccionada={bodycamSeleccionada} maxVisible={maxVisibleGps} filtroEstado={filtroEstadoBodycams} filtroJurisdicciones={jurisdiccionesSeleccionadas} jurisdiccionesGeoJSON={jurisdiccionesGeoJSON} />
           {capasVisibles.rutasBodycams && <CapaHistorialBodycams dataRecorrido={recorridoBodycam} />}
-          <CapaRadios visible={capasVisibles.radios} radioSeleccionado={radioSeleccionado} maxVisible={maxVisibleRadios} filtroEstado={filtroEstadoRadios} filtroJurisdicciones={jurisdiccionesSeleccionadas} jurisdiccionesGeoJSON={jurisdiccionesGeoJSON} />
+          <CapaRadios visible={capasVisibles.radios} radioSeleccionado={radioSeleccionado} maxVisible={maxVisibleGps} filtroEstado={filtroEstadoRadios} filtroJurisdicciones={jurisdiccionesSeleccionadas} jurisdiccionesGeoJSON={jurisdiccionesGeoJSON} />
           <GpsMapEvents
             seleccionandoPunto={seleccionandoPunto}
             onPuntoSeleccionado={(p) => { setPuntoSeleccionado(p); setSeleccionandoPunto(false); }}
@@ -872,6 +907,7 @@ const MapView = () => {
           />
           <CapaUbicadorPunto visible={capasVisibles.ubicadorPunto} />
           <CapaRutas visible={capasVisibles.rutas} onRutaCalculada={handleRutaCalculada} />
+          {showLocationPin && <CapaMiUbicacion posicion={miUbicacion.posicion} centrarRef={centrarMiUbicacionRef} />}
         </MapContainer>
       ) : (
         <GoogleMapWrapper center={mapCenter} zoom={mapZoom} style={mapStyle}>
@@ -953,9 +989,26 @@ const MapView = () => {
             includeTraffic={true}
             optimizeWaypoints={true}
           />
+          {showLocationPin && <GoogleCapaMiUbicacion posicion={miUbicacion.posicion} centrarRef={centrarMiUbicacionRef} />}
           {/* Capas de Google Maps - Requiere API Key configurada */}
         </GoogleMapWrapper>
       )}
+
+          {/* Botón "centrar en mi ubicación": antes de la leyenda para que, al expandirse, ella quede encima */}
+          {showLocationPin && (
+            <BotonMiUbicacion
+              posicion={miUbicacion.posicion}
+              error={miUbicacion.error}
+              onCentrar={(p) => centrarMiUbicacionRef.current?.(p)}
+              sobreLeyenda={
+                (canSeeCamarasVecinales && capasVisibles.camarasVecinales) ||
+                (canSeeCamaras && capasVisibles.camaras) ||
+                capasVisibles.radios ||
+                capasVisibles.bodycams
+              }
+              oculto={isPanelVisible && isMobileView}
+            />
+          )}
 
           {/* Leyenda flotante de capas de seguridad (ícono en la esquina) */}
           <LeyendaSeguridad
@@ -963,7 +1016,7 @@ const MapView = () => {
             municipalesVisible={canSeeCamaras && capasVisibles.camaras}
             radiosVisible={capasVisibles.radios}
             bodycamsVisible={capasVisibles.bodycams}
-            panelFiltersVisible={isPanelVisible}
+            panelFiltersVisible={isPanelVisible && isMobileView}
           />
         </div>
       </div>
