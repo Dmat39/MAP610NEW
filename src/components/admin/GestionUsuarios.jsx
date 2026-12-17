@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Plus, Edit2, Trash2, X, Save, RefreshCw, User, Mail, Phone, Shield, Eye, EyeOff, Smartphone, Monitor, RotateCcw, Clock, MapPin, LogOut } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, Save, RefreshCw, User, Mail, Phone, Shield, Eye, EyeOff, Smartphone, Monitor, RotateCcw, Clock, MapPin, LogOut, Globe2, LockKeyhole } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import usuariosService from '../../services/usuariosService';
 import rolesService from '../../services/rolesService';
@@ -20,6 +20,7 @@ const EMPTY_FORM = {
   custom_role_id: '',
   max_sessions: '',
   mobile_only: false,
+  network_access: 'PUBLIC',
   schedule_enabled: false,
   access_start: '07:00',
   access_end: '14:00',
@@ -167,6 +168,7 @@ const GestionUsuarios = () => {
         custom_role_id: fullData.custom_role_id || '',
         max_sessions:   String(fullData.max_sessions ?? ''),
         mobile_only:    !!fullData.mobile_only,
+        network_access: fullData.network_access || 'PUBLIC',
         schedule_enabled: !!(fullData.access_start && fullData.access_end),
         access_start:   fullData.access_start || EMPTY_FORM.access_start,
         access_end:     fullData.access_end || EMPTY_FORM.access_end,
@@ -264,6 +266,7 @@ const GestionUsuarios = () => {
         }
         if (formData.password?.trim()) changedFields.password = formData.password;
         if (formData.mobile_only !== originalData.mobile_only) changedFields.mobile_only = formData.mobile_only;
+        if (formData.network_access !== originalData.network_access) changedFields.network_access = formData.network_access;
         if (formData.show_location_pin !== originalData.show_location_pin) changedFields.show_location_pin = formData.show_location_pin;
         if (!formData.mobile_only && formData.max_sessions !== originalData.max_sessions) changedFields.max_sessions = Number(formData.max_sessions);
         const scheduleChanged = formData.schedule_enabled !== originalData.schedule_enabled || (formData.schedule_enabled && (
@@ -552,6 +555,10 @@ const GestionUsuarios = () => {
                         </button>
                       </td>
                       <td>
+                        <span className={`access-badge ${usuario.network_access === 'INTERNAL' ? 'access-schedule' : 'access-web'}`}>
+                          {usuario.network_access === 'INTERNAL' ? <LockKeyhole size={12} /> : <Globe2 size={12} />}
+                          {usuario.network_access === 'INTERNAL' ? 'Solo sede' : 'Público'}
+                        </span>
                         {usuario.mobile_only ? (
                           <span
                             className={`access-badge ${usuario.device_bound_at ? 'access-bound' : 'access-pending'}`}
@@ -718,6 +725,18 @@ const GestionUsuarios = () => {
                           No hay roles. Crea uno en la sección Roles.
                         </span>
                       )}
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="network_access"><LockKeyhole size={12} /> Acceso por red *</label>
+                      <select id="network_access" name="network_access" value={formData.network_access} onChange={handleInputChange} required>
+                        <option value="PUBLIC">Público: desde cualquier red</option>
+                        <option value="INTERNAL">Solo red de la sede</option>
+                      </select>
+                      <span className="form-hint">
+                        {formData.network_access === 'INTERNAL'
+                          ? 'Solo permite las salidas de sede configuradas: 164.163.184.19 y 164.163.184.21.'
+                          : 'Puede iniciar sesión desde la sede o desde Internet.'}
+                      </span>
                     </div>
                     <div className="form-group">
                       <label htmlFor="max_sessions"><Shield size={12} /> Límite de sesiones {modalMode === 'edit' && '*'}</label>
